@@ -1,0 +1,16 @@
+{
+  "name": "feishu-robot",
+  "version": "1.0.0",
+  "description": "飞书机器人项目，用于自动发送上课提醒和处理签到",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node index.js"
+  },
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "^1.22.0"
+  },
+  "keywords": ["feishu", "robot", "lark"],
+  "author": "",
+  "license": "ISC"
+}
