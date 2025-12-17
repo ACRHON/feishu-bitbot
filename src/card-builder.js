@@ -861,6 +861,78 @@ exports.updateCardElement = async function (cardId, elementId, updates) {
 };
 
 /**
+ * 批量更新飞书卡片组件属性
+ * @param {string} cardId - 卡片实体ID
+ * @param {Array} updates - 要更新的组件属性列表，格式：[{element_id: string, partial_element: object}]
+ * @returns {Promise<boolean>} 更新结果
+ */
+exports.batchUpdateCardElements = async function (cardId, updates) {
+  try {
+    // 验证卡片ID有效性
+    if (!cardId || cardId === 'undefined') {
+      console.error(`批量更新组件失败: cardId无效`, cardId);
+      return false;
+    }
+    
+    // 验证更新列表有效性
+    if (!Array.isArray(updates) || updates.length === 0) {
+      console.error(`批量更新组件失败: 更新列表无效`, updates);
+      return false;
+    }
+    
+    console.log(`[Card] 批量更新 ${updates.length} 个组件`);
+    console.log(`[Card] sequence=${exports.sequenceCounter}`);
+    console.log(`[Card] 批量更新cardId: ${cardId}`);
+    console.log(`[Card] 批量更新组件ID列表: ${updates.map(u => u.element_id).join(', ')}`);
+    
+    console.log(`开始批量更新组件...`);
+    
+    // 构建请求数据 - 根据官方建议，使用actions参数提交多个partial_update_element操作
+    const requestData = {
+      sequence: exports.sequenceCounter++ // 使用递增整数作为序列号
+    };
+    
+    // 构建actions列表，每个action对应一个组件更新操作
+    requestData.actions = updates.map(update => ({
+      type: "partial_update_element",
+      params: {
+        element_id: update.element_id,
+        partial_element: update.partial_element // 不需要JSON.stringify，直接传递对象
+      }
+    }));
+    
+    console.log(`批量更新请求数据:`, requestData);
+    
+    // 发送批量更新请求 - 使用正确的局部更新卡片实体接口
+    const tenantAccessToken = await exports.getTenantAccessToken();
+    const requestUrl = `https://open.feishu.cn/open-apis/cardkit/v1/cards/${cardId}/partial_update`;
+    console.log(`[Card] 批量更新请求URL: ${requestUrl}`);
+    
+    const response = await axios.post(requestUrl, requestData, {
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Authorization': `Bearer ${tenantAccessToken}`
+      }
+    });
+
+    console.log(`批量更新组件成功，响应状态: ${response.status}`);
+    console.log(`批量更新组件成功，响应数据:`, response.data);
+    return true;
+  } catch (error) {
+    console.error(`批量更新组件失败:`, error.message);
+    console.error(`批量更新组件失败堆栈:`, error.stack);
+    if (error.response) {
+      console.error(`批量更新组件失败响应状态:`, error.response.status);
+      console.error(`批量更新组件失败响应数据:`, error.response.data);
+      console.error(`批量更新组件失败响应头:`, error.response.headers);
+    } else if (error.request) {
+      console.error(`批量更新组件失败请求:`, error.request);
+    }
+    return false;
+  }
+};
+
+/**
  * 更新卡片按钮状态
  * @param {object} client - Lark 客户端实例
  * @param {string} messageId - 消息ID
@@ -1007,59 +1079,101 @@ exports.updateCardButtons = async function (client, messageId, studentName, acti
   }
   
   try {
+    let updates = [];
+    let signInUpdate = null;
+    let leaveUpdate = null;
+    
     if (action === 'sign_in') {
       // 更新签到按钮
       console.log(`📋 目标按钮element_id: ${signInElementId}`);
       console.log(`📋 新按钮文本: ✅到`);
-      const signInSuccess = await exports.updateCardElement(cardId, signInElementId, {
+      
+      // 准备签到按钮更新数据
+      signInUpdate = {
         text: {
           tag: 'plain_text',
           content: '✅到'
         },
         disabled: true,
         type: 'default'
+      };
+      updates.push({
+        element_id: signInElementId,
+        partial_element: signInUpdate
       });
       
-      // 更新请假按钮为禁用状态
-      const leaveSuccess = await exports.updateCardElement(cardId, leaveElementId, {
+      // 准备请假按钮更新数据
+      leaveUpdate = {
         disabled: true
+      };
+      updates.push({
+        element_id: leaveElementId,
+        partial_element: leaveUpdate
       });
       
-      if (signInSuccess && leaveSuccess) {
-        console.log(`✅ 已完成学员 ${studentName} 的按钮状态更新`);
-        return true;
-      } else {
-        console.error(`❌ 更新学员 ${studentName} 的按钮状态失败`);
-        return false;
-      }
     } else if (action === 'leave' || action === 'ask_for_leave') {
       // 更新请假按钮
       console.log(`📋 目标按钮element_id: ${leaveElementId}`);
       console.log(`📋 新按钮文本: 🕒假`);
-      const leaveSuccess = await exports.updateCardElement(cardId, leaveElementId, {
+      
+      // 准备请假按钮更新数据
+      leaveUpdate = {
         text: {
           tag: 'plain_text',
           content: '🕒假'
         },
         disabled: true,
         type: 'default'
+      };
+      updates.push({
+        element_id: leaveElementId,
+        partial_element: leaveUpdate
       });
       
-      // 更新签到按钮为禁用状态
-      const signInSuccess = await exports.updateCardElement(cardId, signInElementId, {
+      // 准备签到按钮更新数据
+      signInUpdate = {
         disabled: true
+      };
+      updates.push({
+        element_id: signInElementId,
+        partial_element: signInUpdate
       });
-      
-      if (leaveSuccess && signInSuccess) {
-        console.log(`✅ 已完成学员 ${studentName} 的按钮状态更新`);
-        return true;
-      } else {
-        console.error(`❌ 更新学员 ${studentName} 的按钮状态失败`);
-        return false;
-      }
     } else {
       console.warn(`⚠️  未知的操作类型: ${action}`);
       return true;
+    }
+    
+    // 执行批量更新
+    console.log(`📋 开始执行批量更新，共 ${updates.length} 个组件`);
+    const updateSuccess = await exports.batchUpdateCardElements(cardId, updates);
+    
+    if (updateSuccess) {
+      console.log(`✅ 已完成学员 ${studentName} 的按钮状态批量更新`);
+      return true;
+    } else {
+      console.warn(`⚠️  批量更新失败，开始执行单个更新降级方案`);
+      
+      // 批量更新失败，降级为单个更新
+      let signInResult = true;
+      let leaveResult = true;
+      
+      // 更新签到按钮
+      if (signInUpdate) {
+        signInResult = await exports.updateCardElement(cardId, signInElementId, signInUpdate);
+      }
+      
+      // 更新请假按钮
+      if (leaveUpdate) {
+        leaveResult = await exports.updateCardElement(cardId, leaveElementId, leaveUpdate);
+      }
+      
+      if (signInResult && leaveResult) {
+        console.log(`✅ 已完成学员 ${studentName} 的按钮状态单个更新`);
+        return true;
+      } else {
+        console.error(`❌ 更新学员 ${studentName} 的按钮状态失败，单个更新也失败了`);
+        return false;
+      }
     }
   } catch (error) {
     console.error(`❌ 更新卡片按钮状态失败:`, error.message);
