@@ -8,9 +8,17 @@
     "dev": "node index.js"
   },
   "dependencies": {
-    "@larksuiteoapi/node-sdk": "^1.22.0"
+    "@larksuiteoapi/node-sdk": "^1.22.0",
+    "axios": "^1.13.2",
+    "dotenv": "^17.2.3",
+    "p-map": "^5.5.0",
+    "p-queue": "^7.4.1"
   },
-  "keywords": ["feishu", "robot", "lark"],
+  "keywords": [
+    "feishu",
+    "robot",
+    "lark"
+  ],
   "author": "",
   "license": "ISC"
 }

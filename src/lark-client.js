@@ -5,7 +5,9 @@ const { logger } = require('./utils');
 // 基础配置
 const baseConfig = {
   appId: config.feishu.appId,
-  appSecret: config.feishu.appSecret
+  appSecret: config.feishu.appSecret,
+  // disableTokenCache为false时，SDK会自动管理租户token的获取与刷新，无需手动传递
+  disableTokenCache: false
 };
 
 /**
@@ -21,8 +23,16 @@ exports.createClient = function () {
  * @returns {Lark.WSClient} WebSocket 客户端实例
  */
 exports.createWSClient = function () {
-  const wsClientConfig = Object.assign({}, baseConfig);
-  wsClientConfig.loggerLevel = Lark.LoggerLevel.info;
+  const wsClientConfig = Object.assign({}, baseConfig, {
+    loggerLevel: Lark.LoggerLevel.debug, // 提高日志级别，便于调试
+    retryConfig: {
+      maxAttempts: 10,
+      initialDelay: 1000,
+      maxDelay: 30000
+    },
+    heartbeatInterval: 30000, // 30秒心跳检测
+    autoReconnect: true // 启用自动重连
+  });
   return new Lark.WSClient(wsClientConfig);
 };
 
@@ -32,7 +42,7 @@ exports.createWSClient = function () {
  */
 exports.validateConfig = function () {
   if (!baseConfig.appId || !baseConfig.appSecret) {
-    logger.error('错误: 请配置 appId 和 appSecret');
+    console.error('错误: 请配置 appId 和 appSecret');
     return false;
   }
   return true;

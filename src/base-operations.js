@@ -34,10 +34,10 @@ exports.getBaseRecord = async function (client, tableConfig, recordId) {
       });
       return response.data.record;
     }
-    logger.warn('⚠️  多维表格配置不完整，跳过获取记录');
+    console.warn('⚠️  多维表格配置不完整，跳过获取记录');
     return null;
   } catch (error) {
-    logger.error(`❌ 获取记录 ${recordId} 失败:`, error.message);
+    console.error(`❌ 获取记录 ${recordId} 失败:`, error.message);
     return null;
   }
 };
@@ -51,21 +51,45 @@ exports.getBaseRecord = async function (client, tableConfig, recordId) {
  * @returns {object|null} 更新结果
  */
 exports.updateBaseRecord = async function (client, tableConfig, recordId, updateData) {
+  const startTime = Date.now();
+  
   try {
     if (tableConfig && tableConfig.baseId && tableConfig.tableId) {
-      const response = await client.request({
-        method: 'PUT',
-        url: `/open-apis/bitable/v1/apps/${tableConfig.baseId}/tables/${tableConfig.tableId}/records/${recordId}`,
+      console.log(`\n🔧 开始更新记录 ${recordId}`);
+      console.log(`📋 表格: ${tableConfig.name}, 要更新的字段: ${Object.keys(updateData).join(', ')}`);
+      
+      // 使用SDK提供的特定方法更新记录
+      const response = await client.bitable.v1.appTableRecord.update({
+        path: {
+          app_token: tableConfig.baseId,
+          table_id: tableConfig.tableId,
+          record_id: recordId
+        },
         data: {
           fields: updateData
         }
       });
-      return response.data;
+      
+      const endTime = Date.now();
+      
+      // 检查响应是否成功
+      if (response && (response.code === 0 || response.data || response)) {
+        console.log(`✅ 记录 ${recordId} 更新成功，耗时: ${endTime - startTime}ms`);
+        return response.data || response;
+      } else {
+        console.warn(`⚠️  记录 ${recordId} 更新成功，但响应数据为空，耗时: ${endTime - startTime}ms`);
+        return true;
+      }
     }
-    logger.warn('⚠️  多维表格配置不完整，跳过修改记录');
+    const endTime = Date.now();
+    console.warn(`⚠️  多维表格配置不完整，跳过修改记录，耗时: ${endTime - startTime}ms`);
     return null;
   } catch (error) {
-    logger.error(`❌ 修改记录 ${recordId} 失败:`, error.message);
+    const endTime = Date.now();
+    console.error(`❌ 修改记录 ${recordId} 失败: ${error.message}，耗时: ${endTime - startTime}ms`);
+    if (error.response) {
+      console.error(`📋 错误响应:`, error.response.data.msg || '未知错误');
+    }
     return null;
   }
 };
@@ -78,11 +102,11 @@ exports.updateBaseRecord = async function (client, tableConfig, recordId, update
  * @returns {object|null} 创建结果
  */
 exports.createBaseRecord = async function (client, tableConfig, recordData) {
+  const startTime = Date.now();
+  
   try {
     if (tableConfig && tableConfig.baseId && tableConfig.tableId) {
-      logger.info(`📝 准备向表格中添加记录: ${tableConfig.baseId}/${tableConfig.tableId}`);
-      logger.info(`📋 表格名称: ${tableConfig.name}`);
-      logger.info(`🔍 准备添加的记录数据:`, JSON.stringify(recordData, null, 2));
+      console.log(`📝 准备向表格中添加记录: ${tableConfig.name}`);
       
       const response = await client.request({
         method: 'POST',
@@ -98,27 +122,27 @@ exports.createBaseRecord = async function (client, tableConfig, recordData) {
         }
       });
       
-      logger.info(`📥 收到响应:`, JSON.stringify(response, null, 2));
+      const endTime = Date.now();
       
       // 检查响应结果是否成功
       if (response && response.code === 0) {
-        logger.info(`✅ 新增记录成功`);
+        console.log(`✅ 新增记录成功，耗时: ${endTime - startTime}ms`);
         return response.data;
       } else {
-        // 请求失败，输出详细错误信息
-        logger.error(`❌ 新增记录失败: ${response.msg || '未知错误'}`);
-        logger.error(`📋 错误码: ${response.code || '未知'}`);
-        logger.error(`📥 完整响应:`, JSON.stringify(response, null, 2));
+        // 请求失败，输出错误信息
+        console.error(`❌ 新增记录失败: ${response.msg || '未知错误'}，耗时: ${endTime - startTime}ms`);
+        console.error(`📋 错误码: ${response.code || '未知'}`);
         return null;
       }
     }
-    logger.warn('⚠️  多维表格配置不完整，跳过新增记录');
+    const endTime = Date.now();
+    console.warn(`⚠️  多维表格配置不完整，跳过新增记录，耗时: ${endTime - startTime}ms`);
     return null;
   } catch (error) {
-    logger.error(`❌ 新增记录失败:`, error.message);
-    logger.error(`📋 错误堆栈:`, error.stack);
+    const endTime = Date.now();
+    console.error(`❌ 新增记录失败: ${error.message}，耗时: ${endTime - startTime}ms`);
     if (error.response) {
-      logger.error(`📥 错误响应数据:`, JSON.stringify(error.response.data, null, 2));
+      console.error(`📋 错误响应:`, error.response.data.msg || '未知错误');
     }
     return null;
   }
@@ -135,29 +159,27 @@ exports.createBaseRecord = async function (client, tableConfig, recordData) {
 exports.addRecord = async function (client, value, operator, status) {
   // 获取对应表格配置
   const tableName = (status === "已到" || status === "补课") ? "签到记录" : "请假记录";
-  logger.info(`🔧 正在处理${tableName}操作`);
+  console.log(`🔧 正在处理${tableName}操作`);
   
   const tableConfig = exports.getTableConfigByName(tableName);
   
   if (tableConfig) {
-    logger.info(`📋 表格配置已找到: ${tableName}`);
-    logger.info(`📝 学员信息: ${value.student_name} (${value.student_id})`);
+    console.log(`📋 表格配置已找到: ${tableName}`);
+    console.log(`📝 学员信息: ${value.student_name} (${value.student_id})`);
     
     // 构建新增记录数据
     const recordData = exports.buildRecordData(value, operator, status);
-    logger.info(`🔍 构建的记录数据:`, JSON.stringify(recordData, null, 2));
     
     // 新增记录
     const result = await exports.createBaseRecord(client, tableConfig, recordData);
     if (result) {
-      logger.info(`✅ 学员 ${value.student_name} ${tableName}添加成功`);
-      logger.info(`📋 新增记录结果:`, JSON.stringify(result, null, 2));
+      console.log(`✅ 学员 ${value.student_name} ${tableName}添加成功`);
     } else {
-      logger.error(`❌ 学员 ${value.student_name} ${tableName}添加失败`);
+      console.error(`❌ 学员 ${value.student_name} ${tableName}添加失败`);
     }
     return result;
   } else {
-    logger.error(`⚠️  未找到${tableName}表配置`);
+    console.error(`⚠️  未找到${tableName}表配置`);
     return null;
   }
 };
@@ -207,24 +229,183 @@ exports.buildRecordData = function (value, operator, status) {
  * 获取表格中的所有记录
  * @param {object} client - Lark 客户端实例
  * @param {object} tableConfig - 表格配置
+ * @param {string} [updatedAfter] - 只获取该时间之后更新的记录（ISO 格式）
  * @returns {Array} 记录数组
  */
-exports.getAllBaseRecords = async function (client, tableConfig) {
+exports.getAllBaseRecords = async function (client, tableConfig, updatedAfter = null) {
+  const startTime = Date.now();
+  
+  try {
+    if (tableConfig && tableConfig.baseId && tableConfig.tableId) {
+      let allItems = [];
+      let pageToken = '';
+      let hasMore = true;
+      
+      // 支持分页，获取所有记录
+      while (hasMore) {
+        const params = {
+          page_size: 100
+        };
+        
+        // 如果有下一页，添加page_token
+        if (pageToken) {
+          params.page_token = pageToken;
+        }
+        
+        // 如果提供了updatedAfter参数，只获取该时间之后更新的记录
+        if (updatedAfter) {
+          params.updated_since = updatedAfter;
+        }
+        
+        const response = await client.request({
+          method: 'GET',
+          url: `/open-apis/bitable/v1/apps/${tableConfig.baseId}/tables/${tableConfig.tableId}/records`,
+          params: params
+        });
+        
+        if (response.data && response.data.items) {
+          // 添加当前页的记录
+          allItems = allItems.concat(response.data.items);
+          
+          // 检查是否有下一页
+          hasMore = response.data.has_more;
+          pageToken = response.data.page_token || '';
+        } else {
+          hasMore = false;
+        }
+      }
+      
+      const endTime = Date.now();
+      console.log(`📋 获取${tableConfig.name}记录完成，共${allItems.length}条，耗时: ${endTime - startTime}ms`);
+      return allItems;
+    }
+    console.warn(`⚠️  多维表格配置不完整，跳过获取所有记录，耗时: ${Date.now() - startTime}ms`);
+    return [];
+  } catch (error) {
+    const endTime = Date.now();
+    console.error(`❌ 获取所有记录失败: ${error.message}，耗时: ${endTime - startTime}ms`);
+    return [];
+  }
+};
+
+/**
+ * 删除多维表格记录
+ * @param {object} client - Lark 客户端实例
+ * @param {object} tableConfig - 表格配置
+ * @param {string} recordId - 记录 ID
+ * @returns {boolean} 删除结果
+ */
+exports.deleteBaseRecord = async function (client, tableConfig, recordId) {
+  const startTime = Date.now();
+  
   try {
     if (tableConfig && tableConfig.baseId && tableConfig.tableId) {
       const response = await client.request({
+        method: 'DELETE',
+        url: `/open-apis/bitable/v1/apps/${tableConfig.baseId}/tables/${tableConfig.tableId}/records/${recordId}`
+      });
+      
+      const endTime = Date.now();
+      if (response.code === 0) {
+        console.log(`✅ 删除记录 ${recordId} 成功，耗时: ${endTime - startTime}ms`);
+        return true;
+      } else {
+        console.error(`❌ 删除记录 ${recordId} 失败: ${response.msg || '未知错误'}，耗时: ${endTime - startTime}ms`);
+        return false;
+      }
+    }
+    const endTime = Date.now();
+    console.warn(`⚠️  多维表格配置不完整，跳过删除记录，耗时: ${endTime - startTime}ms`);
+    return false;
+  } catch (error) {
+    const endTime = Date.now();
+    console.error(`❌ 删除记录 ${recordId} 失败: ${error.message}，耗时: ${endTime - startTime}ms`);
+    return false;
+  }
+};
+
+/**
+ * 根据学员姓名查询学员ID
+ * @param {object} client - Lark 客户端实例
+ * @param {string} studentName - 学员姓名
+ * @returns {string|null} 学员ID
+ */
+exports.getStudentIdByName = async function (client, studentName) {
+  const startTime = Date.now();
+  console.log(`📋 开始查询学员ID: ${studentName}`);
+  
+  try {
+    // 获取学员信息表格配置
+    const studentConfig = exports.getTableConfigByName('学员信息');
+    if (!studentConfig) {
+      console.log(`❌ 未找到学员信息表格配置，耗时: ${Date.now() - startTime}ms`);
+      return null;
+    }
+    
+    // 直接调用飞书API获取学员信息表记录
+    let allStudents = [];
+    try {
+      const appToken = studentConfig.baseId;
+      const tableId = studentConfig.tableId;
+      
+      const response = await client.request({
         method: 'GET',
-        url: `/open-apis/bitable/v1/apps/${tableConfig.baseId}/tables/${tableConfig.tableId}/records`,
+        url: `/open-apis/bitable/v1/apps/${appToken}/tables/${tableId}/records`,
         params: {
           page_size: 100
         }
       });
-      return response.data && response.data.items ? response.data.items : [];
+      
+      if (response.data && response.data.items) {
+        allStudents = response.data.items;
+      }
+    } catch (apiError) {
+      console.log(`❌ API调用失败，耗时: ${Date.now() - startTime}ms`);
+      return null;
     }
-    logger.warn('⚠️  多维表格配置不完整，跳过获取所有记录');
-    return [];
+    
+    // 查找匹配的学员
+    for (const studentItem of allStudents) {
+      const studentRecord = studentItem.record || studentItem;
+      
+      if (studentRecord && studentRecord.fields) {
+        let studentNameInBase = studentRecord.fields['姓名'];
+        
+        // 处理不同类型的姓名字段值
+        if (Array.isArray(studentNameInBase) && studentNameInBase.length > 0) {
+          if (studentNameInBase[0].type === 'text' && studentNameInBase[0].text) {
+            studentNameInBase = studentNameInBase[0].text;
+          } else {
+            studentNameInBase = studentNameInBase.toString();
+          }
+        } else if (typeof studentNameInBase === 'object' && studentNameInBase !== null) {
+          if (studentNameInBase.text) {
+            studentNameInBase = studentNameInBase.text;
+          } else {
+            studentNameInBase = studentNameInBase.toString();
+          }
+        }
+        
+        // 确保比对值都是字符串类型，并去除两端空白字符
+        studentNameInBase = String(studentNameInBase).trim();
+        const targetStudentName = String(studentName).trim();
+        
+        
+        // 进行比对
+        if (studentNameInBase === targetStudentName) {
+          const endTime = Date.now();
+          console.log(`✅ 匹配成功: ${targetStudentName}，耗时: ${endTime - startTime}ms`);
+          return studentRecord.record_id || studentRecord.id;
+        }
+      }
+    }
+    
+    const endTime = Date.now();
+    console.log(`❌ 未匹配到: ${studentName}，耗时: ${endTime - startTime}ms`);
+    return null;
   } catch (error) {
-    logger.error(`❌ 获取所有记录失败:`, error.message);
-    return [];
+    const endTime = Date.now();
+    console.log(`❌ 查询失败，耗时: ${endTime - startTime}ms`);
+    return null;
   }
 };
