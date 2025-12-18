@@ -263,7 +263,13 @@ exports.handleCardCallback = async function (client, eventData) {
                 return;
               }
               
-              // 2. 写签到记录
+              // 2. 检查学员是否已经有签到或请假状态
+              if (student.signedIn || student.askedLeave) {
+                console.log(`📌 学员 ${name} 已经有签到或请假状态，跳过`);
+                return;
+              }
+              
+              // 3. 写签到记录
               const signInData = {
                 action: 'sign_in',
                 student_id: id,
@@ -277,7 +283,12 @@ exports.handleCardCallback = async function (client, eventData) {
               };
               await safeAddRecord(client, signInData, operator, '已到');
               
-              // 3. 按钮状态已在批量更新里完成，这里不再单独PATCH
+              // 4. 标记学员已经处理过
+              student.buttonUpdated = true;
+              student.signedIn = true;
+              student.askedLeave = false;
+              
+              // 5. 按钮状态已在批量更新里完成，这里不再单独PATCH
             }
             
             // 2. 准备批量更新数据
@@ -287,6 +298,12 @@ exports.handleCardCallback = async function (client, eventData) {
             for (const student of cardInfo.students) {
               try {
                 console.log(`📌 准备学员 ${student.name} 的一键签到数据...`);
+                
+                // 检查学员是否已经更新过按钮状态，如果是则跳过
+                if (student.buttonUpdated) {
+                  console.log(`📌 学员 ${student.name} 已经更新过按钮状态，跳过`);
+                  continue;
+                }
                 
                 // 生成按钮ID，确保长度不超过20个字符
                 let shortStudentId = '';
@@ -319,6 +336,9 @@ exports.handleCardCallback = async function (client, eventData) {
                     disabled: true
                   }
                 });
+                
+                // 注意：这里不标记学员按钮已更新，因为还没有写入签到记录
+                // 只有在签到记录写入成功后才会标记
                 
               } catch (error) {
                 console.error(`❌ 准备学员 ${student.name} 一键签到数据时出错:`, error.message);
