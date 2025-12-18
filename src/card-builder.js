@@ -404,7 +404,7 @@ exports.getHeaderTemplateByCourse = function (className) {
 };
 
 /**
- * 构建详细的消息卡片
+ * 构建上课提醒消息卡片
  * @param {object} record - 记录对象
  * @param {string} recordId - 记录ID
  * @param {string} className - 课程大类名称
@@ -416,7 +416,7 @@ exports.getHeaderTemplateByCourse = function (className) {
  * @param {string} timeRange - 时间段
  * @returns {object} 消息卡片JSON
  */
-exports.buildCardJson = function (record, recordId, className, courseName, campusName, teacher, assistantTeacher, students, timeRange) {
+exports.buildClassReminderCard = function (record, recordId, className, courseName, campusName, teacher, assistantTeacher, students, timeRange) {
   // 存储学生ID和名字的映射关系
   students.forEach(student => {
     exports.studentIdNameMap.set(student.id, student.name);
@@ -773,14 +773,6 @@ exports.buildCardJson = function (record, recordId, className, courseName, campu
                               "android_url": ""
                           }
                       ],
-                  //"behaviors": [
-                    //{
-                      //"type": "callback",
-                      //"value": {
-                        //"action": "add_makeup"
-                      //}
-                    //}
-                  //],
                   "margin": "4px 0px 4px 0px"
                 }
               ],
@@ -813,6 +805,226 @@ exports.buildCardJson = function (record, recordId, className, courseName, campu
     }
   };
 };
+
+/**
+ * 构建汇总消息卡片
+ * @param {object} record - 记录对象
+ * @param {string} recordId - 记录ID
+ * @param {string} className - 课程大类名称
+ * @param {string} courseName - 课程名称
+ * @param {string} campusName - 校区名称
+ * @param {string} teacher - 上课老师名称
+ * @param {string} assistantTeacher - 助教老师名称
+ * @param {Array} students - 学员列表
+ * @param {string} timeRange - 时间段
+ * @returns {object} 消息卡片JSON
+ */
+exports.buildSummaryCard = function (record, recordId, className, courseName, campusName, teacher, assistantTeacher, students, timeRange) {
+  // 生成学生列表元素（不带按钮，仅显示学生信息）
+  const studentElements = [];
+  students.forEach((student, index) => {
+    studentElements.push(
+      {
+        "tag": "column_set",
+        "direction": "horizontal",
+        "padding": "0px",
+        "horizontal_spacing": "8px",
+        "horizontal_align": "left",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "weighted",
+            "vertical_align": "top",
+            "elements": [
+              {
+                "tag": "div",
+                "text": {
+                  "tag": "plain_text",
+                  "content": student.name,
+                  "text_size": "normal",
+                  "text_align": "center",
+                  "text_color": "default"
+                },
+                "icon": {
+                  "tag": "standard_icon",
+                  "token": "check-circle-filled",
+                  "color": "green"
+                },
+                "margin": "4px 0px 4px 0px"
+              }
+            ]
+          },
+          {
+            "tag": "column",
+            "width": "weighted",
+            "vertical_align": "top",
+            "elements": [
+              {
+                "tag": "div",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "✅已到",
+                  "text_size": "normal",
+                  "text_align": "center",
+                  "text_color": "green"
+                },
+                "margin": "4px 0px 4px 0px"
+              }
+            ]
+          }
+        ]
+      }
+    );
+  });
+
+  // 严格按照飞书官方文档的卡片 JSON 2.0 结构构建汇总卡片
+  const cardJson = {
+    "schema": "2.0",
+    "config": {
+      "streaming_mode": false,
+      "summary": {
+        "content": `${className}课程汇总`,
+        "i18n_content": {
+          "zh_cn": `${className}课程汇总`,
+          "en_us": `${className} Course Summary`,
+          "ja_jp": `${className} コースサマリー`
+        }
+      },
+      "enable_forward": true,
+      "update_multi": true,
+      "width_mode": "fill",
+      "use_custom_translation": false,
+      "enable_forward_interaction": false
+    },
+    "header": {
+      "title": {
+        "tag": "plain_text",
+        "content": `📊${className}课程汇总`
+      },
+      "subtitle": {
+        "tag": "plain_text",
+        "content": timeRange
+      },
+      "template": "green",
+      "padding": "12px 16px 12px 16px"
+    },
+    "body": {
+      "direction": "vertical",
+      "padding": "0px 16px 16px 16px",
+      "vertical_spacing": "8px",
+      "horizontal_align": "left",
+      "elements": [
+        {
+          "tag": "markdown",
+          "content": "🎉 本节课已结束！\n以下是课程汇总信息：",
+          "margin": "0px 0px 12px 0px"
+        },
+        {
+          "tag": "column_set",
+          "direction": "horizontal",
+          "horizontal_spacing": "8px",
+          "horizontal_align": "left",
+          "columns": [
+            {
+              "tag": "column",
+              "width": "weighted",
+              "vertical_align": "top",
+              "elements": [
+                {
+                  "tag": "markdown",
+                  "content": `🏫 校区名称：${campusName}`
+                }
+              ]
+            },
+            {
+              "tag": "column",
+              "width": "weighted",
+              "vertical_align": "top",
+              "elements": [
+                {
+                  "tag": "markdown",
+                  "content": `📚 课程名称：${courseName}`
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "tag": "column_set",
+          "direction": "horizontal",
+          "horizontal_spacing": "8px",
+          "horizontal_align": "left",
+          "columns": [
+            {
+              "tag": "column",
+              "width": "weighted",
+              "vertical_align": "top",
+              "elements": [
+                {
+                  "tag": "markdown",
+                  "content": `👨‍🎓 上课老师：${teacher}`
+                }
+              ]
+            },
+            {
+              "tag": "column",
+              "width": "weighted",
+              "vertical_align": "top",
+              "elements": [
+                {
+                  "tag": "markdown",
+                  "content": `⏰ 上课时间：${timeRange}`
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "tag": "hr",
+          "margin": "12px 0px 12px 0px"
+        },
+        {
+          "tag": "markdown",
+          "content": `👨‍🎓 应到学员：${students.length} 人`
+        },
+        {
+          "tag": "markdown",
+          "content": `✅ 实到学员：${students.length} 人`
+        },
+        ...studentElements,
+        {
+          "tag": "hr",
+          "margin": "12px 0px 12px 0px"
+        },
+        {
+          "tag": "div",
+          "text": {
+            "tag": "plain_text",
+            "content": "本消息由教务机器人自动推送,如有疑问请联系@官方客服",
+            "text_size": "notation",
+            "text_align": "left",
+            "text_color": "grey"
+          },
+          "icon": {
+            "tag": "standard_icon",
+            "token": "robot_filled",
+            "color": "default"
+          },
+          "margin": "0px 0px 0px 0px"
+        }
+      ]
+    }
+  };
+
+  // 输出汇总消息卡片创建时的 JSON 数据，方便调试
+  console.log(`\n📋 汇总卡片 JSON 数据:`);
+  console.log(JSON.stringify(cardJson, null, 2));
+
+  return cardJson;
+};
+
+// 保持原有函数名的兼容性
+exports.buildCardJson = exports.buildClassReminderCard;
 
 /**
  * 更新飞书卡片组件属性
@@ -867,45 +1079,49 @@ exports.updateCardElement = async function (cardId, elementId, updates) {
  * @returns {Promise<boolean>} 更新结果
  */
 exports.batchUpdateCardElements = async function (cardId, updates) {
+  // 验证卡片ID有效性
+  if (!cardId || cardId === 'undefined') {
+    console.error(`批量更新组件失败: cardId无效`, cardId);
+    return false;
+  }
+  
+  // 验证更新列表有效性
+  if (!Array.isArray(updates) || updates.length === 0) {
+    console.error(`批量更新组件失败: 更新列表无效`, updates);
+    return false;
+  }
+  
+  console.log(`[Card] 批量更新 ${updates.length} 个组件`);
+  console.log(`[Card] sequence=${exports.sequenceCounter}`);
+  console.log(`[Card] 批量更新cardId: ${cardId}`);
+  console.log(`[Card] 批量更新组件ID列表: ${updates.map(u => u.element_id).join(', ')}`);
+  
+  console.log(`开始批量更新组件...`);
+  
+  // 构建actions列表，每个action对应一个组件更新操作
+  const actions = updates.map(update => ({
+    action: "partial_update_element",
+    params: {
+      element_id: update.element_id,
+      partial_element: update.partial_element
+    }
+  }));
+  
+  // 构建请求数据 - 根据官方示例，actions需要是JSON字符串
+  const requestData = {
+    sequence: exports.sequenceCounter++ // 使用递增整数作为序列号
+  };
+  
+  // 根据官方示例，actions需要是JSON字符串格式
+  requestData.actions = JSON.stringify(actions);
+  
+  console.log(`批量更新请求数据:`, JSON.stringify(requestData, null, 2));
+  console.log(`批量更新actions原始数据:`, actions);
+  
+  // 发送批量更新请求 - 使用正确的批量更新接口
   try {
-    // 验证卡片ID有效性
-    if (!cardId || cardId === 'undefined') {
-      console.error(`批量更新组件失败: cardId无效`, cardId);
-      return false;
-    }
-    
-    // 验证更新列表有效性
-    if (!Array.isArray(updates) || updates.length === 0) {
-      console.error(`批量更新组件失败: 更新列表无效`, updates);
-      return false;
-    }
-    
-    console.log(`[Card] 批量更新 ${updates.length} 个组件`);
-    console.log(`[Card] sequence=${exports.sequenceCounter}`);
-    console.log(`[Card] 批量更新cardId: ${cardId}`);
-    console.log(`[Card] 批量更新组件ID列表: ${updates.map(u => u.element_id).join(', ')}`);
-    
-    console.log(`开始批量更新组件...`);
-    
-    // 构建请求数据 - 根据官方建议，使用actions参数提交多个partial_update_element操作
-    const requestData = {
-      sequence: exports.sequenceCounter++ // 使用递增整数作为序列号
-    };
-    
-    // 构建actions列表，每个action对应一个组件更新操作
-    requestData.actions = updates.map(update => ({
-      type: "partial_update_element",
-      params: {
-        element_id: update.element_id,
-        partial_element: update.partial_element // 不需要JSON.stringify，直接传递对象
-      }
-    }));
-    
-    console.log(`批量更新请求数据:`, requestData);
-    
-    // 发送批量更新请求 - 使用正确的局部更新卡片实体接口
     const tenantAccessToken = await exports.getTenantAccessToken();
-    const requestUrl = `https://open.feishu.cn/open-apis/cardkit/v1/cards/${cardId}/partial_update`;
+    const requestUrl = `https://open.feishu.cn/open-apis/cardkit/v1/cards/${cardId}/batch_update`;
     console.log(`[Card] 批量更新请求URL: ${requestUrl}`);
     
     const response = await axios.post(requestUrl, requestData, {
@@ -920,15 +1136,24 @@ exports.batchUpdateCardElements = async function (cardId, updates) {
     return true;
   } catch (error) {
     console.error(`批量更新组件失败:`, error.message);
-    console.error(`批量更新组件失败堆栈:`, error.stack);
     if (error.response) {
-      console.error(`批量更新组件失败响应状态:`, error.response.status);
       console.error(`批量更新组件失败响应数据:`, error.response.data);
       console.error(`批量更新组件失败响应头:`, error.response.headers);
     } else if (error.request) {
       console.error(`批量更新组件失败请求:`, error.request);
     }
-    return false;
+    console.error(`批量更新组件失败堆栈:`, error.stack);
+    
+    // 回退到单个更新
+    console.log(`批量更新失败，回退到单个更新...`);
+    let allSuccess = true;
+    for (const update of updates) {
+      const success = await exports.updateCardElement(cardId, update.element_id, update.partial_element);
+      if (!success) {
+        allSuccess = false;
+      }
+    }
+    return allSuccess;
   }
 };
 

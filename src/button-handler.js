@@ -1,10 +1,11 @@
 const Lark = require('@larksuiteoapi/node-sdk');
 const config = require('../config');
 const { logger } = require('./utils');
-const { getTableConfigByName, createBaseRecord, buildRecordData, addRecord } = require('./base-operations');
+const { getTableConfigByName, createBaseRecord, buildRecordData, addRecord, hasRecord, safeAddRecord } = require('./base-operations');
 const { updateCardButtons, updateCardElement, batchUpdateCardElements, messageCardMap, recordMessageMap } = require('./card-builder');
 const { ioQueue } = require('./queue');
 const pMap = require('p-map');
+
 
 /**
  * 处理卡片按钮回调事件
@@ -202,7 +203,7 @@ exports.handleCardCallback = async function (client, eventData) {
           await updateCardButtons(client, openMessageId, studentName, action, studentId, value.record_id, signInId, leaveId);
           
           // 调用新增记录函数
-          const signInResult = await addRecord(client, value, event.operator || event.event?.operator, "已到");
+          const signInResult = await safeAddRecord(client, value, event.operator || event.event?.operator, "已到");
           if (signInResult) {
             console.log(`✅ 学员 ${studentName} 签到记录添加成功`);
           } else {
@@ -235,7 +236,7 @@ exports.handleCardCallback = async function (client, eventData) {
           await updateCardButtons(client, openMessageId, studentName, action, studentId, value.record_id, signInId, leaveId);
           
           // 调用新增记录函数
-          const leaveResult = await addRecord(client, value, event.operator || event.event?.operator, "请假");
+          const leaveResult = await safeAddRecord(client, value, event.operator || event.event?.operator, "请假");
           if (leaveResult) {
             console.log(`✅ 学员 ${studentName} 请假记录添加成功`);
           } else {
@@ -250,10 +251,39 @@ exports.handleCardCallback = async function (client, eventData) {
           if (cardInfo && cardInfo.students && cardInfo.students.length > 0) {
             console.log(`📋 开始为 ${cardInfo.students.length} 名学员执行一键签到...`);
             
-            // 准备批量更新数据
+            // 1. 定义写表函数
+            async function signOneStudent(client, student, cardInfo, operator) {
+              const { id, name } = student;
+              const { recordId, campusName, courseName, teacher } = cardInfo;
+              
+              // 1. 检查是否已有记录
+              const alreadyHasRecord = await hasRecord(client, id, recordId);
+              if (alreadyHasRecord) {
+                console.log(`📌 学员 ${name} 已有签到/请假记录，跳过`);
+                return;
+              }
+              
+              // 2. 写签到记录
+              const signInData = {
+                action: 'sign_in',
+                student_id: id,
+                student_name: name,
+                record_id: recordId,
+                campus_name: campusName,
+                course_name: courseName,
+                teacher,
+                sign_in_id: `${id.slice(0, 12)}_sign`,
+                leave_id: `${id.slice(0, 12)}_leave`
+              };
+              await safeAddRecord(client, signInData, operator, '已到');
+              
+              // 3. 按钮状态已在批量更新里完成，这里不再单独PATCH
+            }
+            
+            // 2. 准备批量更新数据
             let batchUpdates = [];
             
-            // 1. 准备所有学员按钮的更新数据
+            // 准备所有学员按钮的更新数据
             for (const student of cardInfo.students) {
               try {
                 console.log(`📌 准备学员 ${student.name} 的一键签到数据...`);
@@ -296,9 +326,23 @@ exports.handleCardCallback = async function (client, eventData) {
               }
             }
             
-            // 2. 执行批量更新按钮状态
+            // 添加一键签到按钮的更新数据（合并到批量更新中）
+            batchUpdates.push({
+              element_id: 'sign_in_all_btn',
+              partial_element: {
+                text: {
+                  tag: 'plain_text',
+                  content: '✅已签到'
+                },
+                disabled: true,
+                type: 'default'
+              }
+            });
+            
+            // 3. 先一次性批量更新所有按钮状态
             if (batchUpdates.length > 0) {
-              console.log(`📋 开始批量更新 ${batchUpdates.length / 2} 名学员的按钮状态...`);
+              console.log(`📋 开始批量更新所有按钮状态...`);
+              console.log(`   - 批量更新总数: ${batchUpdates.length}`);
               const batchResult = await batchUpdateCardElements(cardInfo.card_id, batchUpdates);
               
               if (batchResult) {
@@ -310,21 +354,13 @@ exports.handleCardCallback = async function (client, eventData) {
                 let successCount = 0;
                 let failCount = 0;
                 
-                for (let i = 0; i < batchUpdates.length; i += 2) {
-                  const signInUpdate = batchUpdates[i];
-                  const leaveUpdate = batchUpdates[i + 1];
-                  
+                for (const update of batchUpdates) {
                   try {
-                    // 更新签到按钮
-                    await updateCardElement(cardInfo.card_id, signInUpdate.element_id, signInUpdate.partial_element);
-                    successCount++;
-                    
-                    // 更新请假按钮
-                    await updateCardElement(cardInfo.card_id, leaveUpdate.element_id, leaveUpdate.partial_element);
+                    await updateCardElement(cardInfo.card_id, update.element_id, update.partial_element);
                     successCount++;
                   } catch (error) {
-                    console.error(`❌ 单个更新失败:`, error.message);
-                    failCount += 2;
+                    console.error(`❌ 单个更新失败: ${update.element_id}`, error.message);
+                    failCount++;
                   }
                 }
                 
@@ -332,48 +368,12 @@ exports.handleCardCallback = async function (client, eventData) {
               }
             }
             
-            // 3. 并发处理学员签到记录添加，限制并发数为5
-            await pMap(cardInfo.students, async (student) => {
-              try {
-                console.log(`📌 开始处理学员 ${student.name} 的签到记录...`);
-                
-                // 生成按钮ID，确保长度不超过20个字符
-                let shortStudentId = '';
-                if (student.id) {
-                  shortStudentId = student.id.substring(0, 12);
-                } else {
-                  // 如果学生ID为空，使用学生姓名的哈希值作为唯一标识
-                  shortStudentId = student.name.substring(0, 8).toLowerCase().replace(/\s+/g, '_');
-                }
-                const signInElementId = `${shortStudentId}_sign`;
-                const leaveElementId = `${shortStudentId}_leave`;
-                
-                // 构建签到数据
-                const signInData = {
-                  action: "sign_in",
-                  student_id: student.id,
-                  student_name: student.name,
-                  record_id: cardInfo.recordId,
-                  campus_name: cardInfo.campusName,
-                  course_name: cardInfo.courseName,
-                  teacher: cardInfo.teacher,
-                  sign_in_id: signInElementId,
-                  leave_id: leaveElementId
-                };
-                
-                // 调用新增记录函数
-                const signInResult = await addRecord(client, signInData, event.operator || event.event?.operator, "已到");
-                if (signInResult) {
-                  console.log(`✅ 学员 ${student.name} 一键签到成功`);
-                } else {
-                  console.error(`❌ 学员 ${student.name} 一键签到失败`);
-                }
-                
-              } catch (error) {
-                console.error(`❌ 处理学员 ${student.name} 签到记录时出错:`, error.message);
-                console.error(error.stack);
-              }
-            }, { concurrency: 5 });
+            // 4. 获取操作人信息
+            const operator = event.operator || event.event?.operator;
+            
+            // 5. 再并发写数据库（限额5条同时写，避免飞书限流）
+            console.log(`📋 开始并发处理 ${cardInfo.students.length} 名学员的签到记录...`);
+            await pMap(cardInfo.students, student => signOneStudent(client, student, cardInfo, operator), { concurrency: 5 });
             
             console.log(`✅ 一键签到完成，共处理 ${cardInfo.students.length} 名学员`);
           } else {

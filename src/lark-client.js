@@ -48,5 +48,19 @@ exports.validateConfig = function () {
   return true;
 };
 
+// 单例客户端实例
+let clientInstance = null;
+
+/**
+ * 获取单例 Lark 客户端实例
+ * @returns {Lark.Client} Lark 客户端实例
+ */
+exports.getClient = function () {
+  if (!clientInstance) {
+    clientInstance = new Lark.Client(baseConfig);
+  }
+  return clientInstance;
+};
+
 // 导出基础配置，供其他模块使用
 exports.baseConfig = baseConfig;

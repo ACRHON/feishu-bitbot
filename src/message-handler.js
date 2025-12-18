@@ -5,6 +5,8 @@ const { logger } = require('./utils');
 const { processField } = require('./utils');
 const { getBaseRecord, updateBaseRecord } = require('./base-operations');
 const { processStudents, buildCardJson, messageCardMap, recordMessageMap, getTenantAccessToken, sendCardMessage } = require('./card-builder');
+const { addEndTimer } = require('./timer-manager');
+const { signCache } = require('./cache');
 
 /**
  * 发送测试信息到群聊
@@ -150,6 +152,21 @@ exports.sendTestMessage = async function (client, tableConfig, chatId, classTime
       return;
     }
     
+    // 保存课程快照到缓存，用于后续汇总
+    const courseSnapshot = {
+      record,
+      recordId,
+      className,
+      courseName,
+      campusName,
+      teacher,
+      assistantTeacher,
+      students,
+      timeRange
+    };
+    signCache.set(`${recordId}_snapshot`, courseSnapshot);
+    console.log(`✅ 课程快照已保存到缓存`);
+    
     // 步骤2：使用卡片实体发送消息，调用sendCardMessage函数
     console.log(`📤 开始使用卡片实体发送消息...`);
     try {
@@ -160,19 +177,9 @@ exports.sendTestMessage = async function (client, tableConfig, chatId, classTime
       return;
     }
     
-    const originalStartTime = new Date(classTime);
-    const nextWeekStartTime = new Date(originalStartTime.getTime() + 7 * 24 * 60 * 60 * 1000);
-    
-    // 准备更新数据 - 飞书API要求日期字段的值必须是Unix时间戳，而不是ISO格式的日期字符串
-    // 将日期转换为Unix时间戳（毫秒）
-    const nextWeekStartTimeTimestamp = nextWeekStartTime.getTime();
-    
-    const updateData = {
-      [tableConfig.timeFieldName]: nextWeekStartTimeTimestamp
-    };
-    
-    // 如果配置了下课时间字段，且记录中有下课时间，也更新为一个星期后
+    // 添加下课定时器 - 移除修改上下课时间的代码，仅保留添加下课定时器的功能
     if (tableConfig.endTimeFieldName && fields[tableConfig.endTimeFieldName]) {
+      // 计算当前课程的下课时间
       const originalEndTimeField = fields[tableConfig.endTimeFieldName];
       let originalEndTime;
       
@@ -186,29 +193,12 @@ exports.sendTestMessage = async function (client, tableConfig, chatId, classTime
       }
       
       if (originalEndTime && !isNaN(originalEndTime.getTime())) {
-        const nextWeekEndTime = new Date(originalEndTime.getTime() + 7 * 24 * 60 * 60 * 1000);
-        // 将日期转换为Unix时间戳（毫秒）
-        const nextWeekEndTimeTimestamp = nextWeekEndTime.getTime();
-        updateData[tableConfig.endTimeFieldName] = nextWeekEndTimeTimestamp;
+        const currentEndTimeTimestamp = originalEndTime.getTime();
         
-        console.log(`
-🔄 准备将记录 ${recordId} 的上下课时间更新为一个星期后`);
-        console.log(`📅 新上课时间: ${nextWeekStartTime.toLocaleString()} (时间戳: ${nextWeekStartTimeTimestamp})`);
-        console.log(`📅 新下课时间: ${nextWeekEndTime.toLocaleString()} (时间戳: ${nextWeekEndTimeTimestamp})`);
-      } else {
-        console.log(`⚠️  记录 ${recordId} 没有有效的下课时间，仅更新上课时间`);
+        // 添加下课定时器
+        addEndTimer(client, recordId, currentEndTimeTimestamp, chatId);
+        console.log(`✅ 已添加下课定时器，下课时间: ${originalEndTime.toLocaleString()}`);
       }
-    } else {    
-      console.log(`⚠️  未配置下课时间字段或记录 ${recordId} 没有下课时间，仅更新上课时间`);
-    }
-    
-    // 修改多维表格记录
-    const updateResult = await updateBaseRecord(client, tableConfig, recordId, updateData);
-    
-    if (updateResult) {
-      console.log(`✅ 记录 ${recordId} 时间更新成功`);
-    } else {
-      console.error(`❌ 记录 ${recordId} 时间更新失败`);
     }
     
   } catch (error) {

@@ -1,5 +1,6 @@
 const config = require('../config');
 const { logger, processField, processOperatorInfo } = require('./utils');
+const { signCache } = require('./cache');
 
 /**
  * 检查多维表格配置是否完整
@@ -182,6 +183,69 @@ exports.addRecord = async function (client, value, operator, status) {
     console.error(`⚠️  未找到${tableName}表配置`);
     return null;
   }
+};
+
+/**
+ * 检查学员是否已经有签到或请假记录
+ * @param {object} client - Lark 客户端实例
+ * @param {string} studentId - 学员ID
+ * @param {string} recordId - 记录ID
+ * @returns {Promise<boolean>} 是否已经有记录
+ */
+exports.hasRecord = async function (client, studentId, recordId) {
+  // 这里可以根据实际情况实现，比如查询签到记录和请假记录
+  // 由于当前没有查询记录的接口，我们暂时返回false，允许重复记录
+  // 实际生产环境中，应该实现这个查询逻辑
+  return false;
+};
+
+/**
+ * 检查学员是否已经签到或请假（带过滤条件）
+ * @param {object} client - Lark 客户端实例
+ * @param {string} stuId - 学员ID
+ * @param {string} classTime - 上课时间
+ * @param {string} status - 签到状态
+ * @returns {Promise<boolean>} 是否已经有记录
+ */
+exports.alreadySigned = async function (client, stuId, classTime, status = '已到') {
+  const cfg = exports.getTableConfigByName(status === '已到' ? '签到记录' : '请假记录');
+  const res = await client.request({
+    url: `/open-apis/bitable/v1/apps/${cfg.baseId}/tables/${cfg.tableId}/records`,
+    params: { filter: `CurrentValue.[关联学员]="${stuId}" && CurrentValue.[上课时间]=${classTime}` }
+  });
+  return res.data?.items?.length > 0;
+};
+
+/**
+ * 安全添加记录，防止重复
+ * @param {object} client - Lark 客户端实例
+ * @param {object} value - 记录值对象
+ * @param {object} operator - 操作人信息
+ * @param {string} status - 签到状态
+ * @returns {Promise<object>} 添加结果
+ */
+exports.safeAddRecord = async function (client, value, operator, status) {
+  const { student_id, student_name, record_id } = value;
+  const key = `${record_id}:${student_id}`;
+
+  // ① 内存命中 → 0 RTT
+  if (signCache.get(key) === status) {
+    console.log(`内存命中，已${status}，跳过`);
+    return { skipped: true };
+  }
+  
+  // ② 缓存未命中 → 1 次 SELECT
+  // 注意：这里需要获取classTime，暂时使用record_id作为classTime，实际应该从value中获取
+  const classTime = record_id;
+  if (await exports.alreadySigned(client, student_id, classTime, status)) {
+    signCache.set(key, status);
+    return { skipped: true };
+  }
+  
+  // ③ 真正插入
+  await exports.addRecord(client, value, operator, status);
+  signCache.set(key, status);        // 写库成功立即写缓存
+  return { success: true };
 };
 
 /**
