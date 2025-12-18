@@ -5,7 +5,7 @@ const { logger } = require('./utils');
 const { processField } = require('./utils');
 const { getBaseRecord, updateBaseRecord } = require('./base-operations');
 const { processStudents, buildCardJson, messageCardMap, recordMessageMap, getTenantAccessToken, sendCardMessage } = require('./card-builder');
-const { addEndTimer } = require('./timer-manager');
+
 const { signCache } = require('./cache');
 
 /**
@@ -175,30 +175,6 @@ exports.sendTestMessage = async function (client, tableConfig, chatId, classTime
     } catch (sendError) {
       console.error('❌ 发送卡片消息失败:', sendError.message);
       return;
-    }
-    
-    // 添加下课定时器 - 移除修改上下课时间的代码，仅保留添加下课定时器的功能
-    if (tableConfig.endTimeFieldName && fields[tableConfig.endTimeFieldName]) {
-      // 计算当前课程的下课时间
-      const originalEndTimeField = fields[tableConfig.endTimeFieldName];
-      let originalEndTime;
-      
-      // 处理不同格式的时间字段
-      if (typeof originalEndTimeField === 'object' && originalEndTimeField.value) {
-        originalEndTime = new Date(originalEndTimeField.value);
-      } else if (typeof originalEndTimeField === 'string') {
-        originalEndTime = new Date(originalEndTimeField);
-      } else if (typeof originalEndTimeField === 'number') {
-        originalEndTime = new Date(originalEndTimeField);
-      }
-      
-      if (originalEndTime && !isNaN(originalEndTime.getTime())) {
-        const currentEndTimeTimestamp = originalEndTime.getTime();
-        
-        // 添加下课定时器
-        addEndTimer(client, recordId, currentEndTimeTimestamp, chatId);
-        console.log(`✅ 已添加下课定时器，下课时间: ${originalEndTime.toLocaleString()}`);
-      }
     }
     
   } catch (error) {

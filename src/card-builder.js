@@ -97,6 +97,16 @@ exports.createCardEntity = async function (cardData) {
  */
 exports.sendCardMessage = async function (client, cardId, students = [], recordId = '', campusName = '', courseName = '', teacher = '') {
   try {
+    // 如果cardId是一个对象，说明是直接传入的卡片JSON，需要先创建卡片实体
+    if (typeof cardId === 'object') {
+      console.log('📤 开始创建汇总卡片实体...');
+      // 创建卡片实体
+      const cardEntityId = await exports.createCardEntity(cardId);
+      console.log(`✅ 汇总卡片实体创建成功，card_id: ${cardEntityId}`);
+      // 使用创建的卡片实体ID发送消息
+      cardId = cardEntityId;
+    }
+    
     // 构建卡片消息内容
     const cardContent = {
       type: "card",
@@ -118,7 +128,7 @@ exports.sendCardMessage = async function (client, cardId, students = [], recordI
     });
 
     const messageId = response.data.message_id;
-    console.log('[Card] sendCardMessage card_id=${cardId} -> message_id=${messageId}');
+    console.log(`[Card] sendCardMessage card_id=${cardId} -> message_id=${messageId}`);
     console.log('卡片消息发送成功，message_id:', messageId);
     
     // 存储完整的卡片信息，包括学员列表和记录ID等
@@ -327,6 +337,7 @@ exports.createStudentRow = function (student, recordId, campusName, className, t
                           "record_id": String(recordId),
                           "campus_name": campusName,
                           "course_name": className,
+                          "class_name": courseName,
                           "teacher": teacher,
                           "sign_in_id": signInElementId,
                           "leave_id": leaveElementId
@@ -366,6 +377,7 @@ exports.createStudentRow = function (student, recordId, campusName, className, t
                             "record_id": String(recordId),
                             "campus_name": campusName,
                             "course_name": className,
+                            "class_name": courseName,
                             "teacher": teacher,
                             "sign_in_id": signInElementId,
                             "leave_id": leaveElementId
@@ -490,6 +502,7 @@ exports.buildClassReminderCard = function (record, recordId, className, courseNa
                       "record_id": String(recordId),
                       "campus_name": campusName,
                       "course_name": className,
+                      "class_name": courseName,
                       "teacher": teacher
                     }
                   }
@@ -528,6 +541,7 @@ exports.buildClassReminderCard = function (record, recordId, className, courseNa
                       "record_id": String(recordId),
                       "campus_name": campusName,
                       "course_name": className,
+                      "class_name": courseName,
                       "teacher": teacher
                     }
                   }
@@ -574,7 +588,7 @@ exports.buildClassReminderCard = function (record, recordId, className, courseNa
       "padding": "12px 16px 12px 16px"
     },
     "body": {
-      "direction": "vertical",
+      "direction": "none",
       "elements": [
         {
           "tag": "markdown",
@@ -817,66 +831,280 @@ exports.buildClassReminderCard = function (record, recordId, className, courseNa
  * @param {string} assistantTeacher - 助教老师名称
  * @param {Array} students - 学员列表
  * @param {string} timeRange - 时间段
+ * @param {Array} signed - 签到记录列表
+ * @param {Array} leaved - 请假记录列表
+ * @param {string} messageId - 消息ID，用于从messageCardMap获取卡片信息
  * @returns {object} 消息卡片JSON
  */
-exports.buildSummaryCard = function (record, recordId, className, courseName, campusName, teacher, assistantTeacher, students, timeRange) {
-  // 生成学生列表元素（不带按钮，仅显示学生信息）
-  const studentElements = [];
-  students.forEach((student, index) => {
-    studentElements.push(
-      {
-        "tag": "column_set",
-        "direction": "horizontal",
-        "padding": "0px",
-        "horizontal_spacing": "8px",
-        "horizontal_align": "left",
-        "columns": [
-          {
-            "tag": "column",
-            "width": "weighted",
-            "vertical_align": "top",
-            "elements": [
-              {
-                "tag": "div",
-                "text": {
-                  "tag": "plain_text",
-                  "content": student.name,
-                  "text_size": "normal",
-                  "text_align": "center",
-                  "text_color": "default"
-                },
-                "icon": {
-                  "tag": "standard_icon",
-                  "token": "check-circle-filled",
-                  "color": "green"
-                },
-                "margin": "4px 0px 4px 0px"
-              }
-            ]
-          },
-          {
-            "tag": "column",
-            "width": "weighted",
-            "vertical_align": "top",
-            "elements": [
-              {
-                "tag": "div",
-                "text": {
-                  "tag": "plain_text",
-                  "content": "✅已到",
-                  "text_size": "normal",
-                  "text_align": "center",
-                  "text_color": "green"
-                },
-                "margin": "4px 0px 4px 0px"
-              }
-            ]
-          }
-        ]
+exports.buildSummaryCard = function (record, recordId, className, courseName, campusName, teacher, assistantTeacher, students, timeRange, signed = [], leaved = [], messageId = '') {
+  // 分类学员列表
+  const signedStudents = [];
+  const leavedStudents = [];
+  const absentStudents = [];
+  
+  // 尝试从messageCardMap获取卡片信息，根据学员状态分类
+  let cardInfo = null;
+  if (messageId) {
+    cardInfo = exports.messageCardMap.get(messageId);
+    console.log(`📋 从messageCardMap获取卡片信息: messageId=${messageId}, cardInfo=${cardInfo ? '找到' : '未找到'}`);
+  }
+  
+  // 如果找到卡片信息，根据学员状态分类
+  if (cardInfo && cardInfo.students && Array.isArray(cardInfo.students)) {
+    console.log(`📊 从messageCardMap获取到学员列表: ${cardInfo.students.length}人`);
+    
+    // 根据messageCardMap中的学员状态分类
+    cardInfo.students.forEach(student => {
+      if (student.signedIn) {
+        signedStudents.push(student.name);
+      } else if (student.askedLeave) {
+        leavedStudents.push(student.name);
+      } else {
+        // 没有点任何状态的算缺勤
+        absentStudents.push(student.name);
       }
-    );
-  });
-
+    });
+  } else {
+    // 否则使用原始逻辑
+    console.log(`📋 未从messageCardMap获取到卡片信息，使用原始逻辑分类`);
+    
+    // 计算每个学员的状态
+    students.forEach((student, index) => {
+      // 检查学员是否签到
+      const isSigned = signed.some(item => {
+        // 尝试多种方式匹配学员，包括姓名和ID
+        const fields = item.fields;
+        return fields && (
+          (fields['学员名称'] && fields['学员名称'] === student.name) ||
+          (fields['学员姓名'] && fields['学员姓名'] === student.name) ||
+          (fields['学员'] && fields['学员'] === student.name) ||
+          (fields['学员ID'] && fields['学员ID'] === student.id)
+        );
+      });
+      
+      // 检查学员是否请假
+      const isLeaved = leaved.some(item => {
+        const fields = item.fields;
+        return fields && (
+          (fields['学员名称'] && fields['学员名称'] === student.name) ||
+          (fields['学员姓名'] && fields['学员姓名'] === student.name) ||
+          (fields['学员'] && fields['学员'] === student.name) ||
+          (fields['学员ID'] && fields['学员ID'] === student.id)
+        );
+      });
+      
+      // 分类学员
+      if (isSigned) {
+        signedStudents.push(student.name);
+      } else if (isLeaved) {
+        leavedStudents.push(student.name);
+      } else {
+        // 不点请假和签到的算缺席
+        absentStudents.push(student.name);
+      }
+    });
+  }
+  
+  // 计算统计数据
+  const totalStudents = students.length;
+  const actualSignedCount = signedStudents.length;
+  const actualLeavedCount = leavedStudents.length;
+  const actualAbsentCount = absentStudents.length;
+  const completionRate = totalStudents > 0 ? Math.round((actualSignedCount / totalStudents) * 100) : 0;
+  
+  // 生成完成率状态图标
+  let completionIcon = '✅';
+  if (completionRate < 60) {
+    completionIcon = '❌';
+  } else if (completionRate < 80) {
+    completionIcon = '⚠️';
+  }
+  
+  // 从缓存中获取缺勤记录映射
+  const { signCache } = require('./cache');
+  const absentRecordMap = signCache.get(`absent_record_map:${recordId}`) || new Map();
+  
+  // 构建学员状态元素
+  const buildStudentStatusElements = (status, students, studentList) => {
+    const elements = [];
+    
+    // 状态标题
+    elements.push({
+      "tag": "div",
+      "text": {
+        "tag": "plain_text",
+        "content": status,
+        "text_size": "heading",
+        "text_weight": "bold"
+      },
+      "margin": "0px 0px 8px 0px"
+    });
+    
+    // 学员列表
+    if (students.length > 0) {
+      // 对于缺勤学员，需要为每个学员添加补签按钮
+      if (status.includes('缺席')) {
+        students.forEach((studentName, index) => {
+          // 查找对应的学员对象
+          const student = studentList.find(s => s.name === studentName);
+          if (student) {
+            // 获取缺勤记录信息
+            const absentRecord = absentRecordMap.get(student.id);
+            
+            // 生成符合要求的elementID，只能包含字母、数字和下划线，必须以字母开头，长度不超过20个字符
+                      const shortStudentId = student.id.substring(0, 12).replace(/[^a-zA-Z0-9_]/g, '');
+                      const makeupElementId = `makeup_${shortStudentId}`.substring(0, 20);
+                      
+                      // 创建包含补签按钮的column_set
+                      elements.push({
+                        "tag": "column_set",
+                        "flex_mode": "flow",
+                        "horizontal_spacing": "8px",
+                        "horizontal_align": "left",
+                        "columns": [
+                          {
+                            "tag": "column",
+                            "width": "weighted",
+                            "elements": [
+                              {
+                                "tag": "div",
+                                "text": {
+                                  "tag": "plain_text",
+                                  "content": studentName,
+                                  "text_size": "normal"
+                                },
+                                "margin": "0px 0px 0px 0px"
+                              }
+                            ],
+                            "weight": 2
+                          },
+                          {
+                            "tag": "column",
+                            "width": "fixed",
+                            "elements": [
+                              {
+                                "tag": "button",
+                                "element_id": makeupElementId,
+                                "text": {
+                                  "tag": "plain_text",
+                                  "content": "补签"
+                                },
+                                "type": "primary",
+                                "width": "default",
+                                "size": "small",
+                                "behaviors": [
+                                  {
+                                    "type": "callback",
+                                    "value": {
+                                      "action": "makeup_sign",
+                                      "student_id": student.id,
+                                      "student_name": studentName,
+                                      "absent_record_id": absentRecord?.recordId,
+                                      "absent_time": absentRecord?.addTime,
+                                      "record_id": recordId,
+                                      "campus_name": campusName,
+                                      "course_name": className,
+                                      "class_name": courseName,
+                                      "teacher": teacher
+                                    }
+                                  }
+                                ],
+                                "margin": "0px 0px 8px 0px"
+                              }
+                            ],
+                            "width": "80px"
+                          }
+                        ],
+                        "margin": "0px 0px 8px 0px"
+                      });
+          } else {
+            // 普通文本显示
+            elements.push({
+              "tag": "div",
+              "text": {
+                "tag": "plain_text",
+                "content": studentName,
+                "text_size": "normal"
+              },
+              "margin": "0px 0px 8px 0px"
+            });
+          }
+        });
+      } else {
+        // 普通文本显示
+        elements.push({
+          "tag": "div",
+          "text": {
+            "tag": "plain_text",
+            "content": students.join('　'),
+            "text_size": "normal"
+          },
+          "margin": "0px 0px 16px 0px"
+        });
+      }
+    } else {
+      // 没有学员的情况
+      elements.push({
+        "tag": "div",
+        "text": {
+          "tag": "plain_text",
+          "content": '—',
+          "text_size": "normal"
+        },
+        "margin": "0px 0px 16px 0px"
+      });
+    }
+    
+    return elements;
+  };
+  
+  // 使用官方推荐的JSON格式元素构建卡片内容
+  const bodyElements = [
+    // 课程基本信息
+    {
+      "tag": "div",
+      "text": {
+        "tag": "plain_text",
+        "content": `📊 ${campusName} · ${className}`,
+        "text_size": "heading",
+        "text_weight": "bold"
+      },
+      "margin": "0px 0px 8px 0px"
+    },
+    {
+      "tag": "div",
+      "text": {
+        "tag": "plain_text",
+        "content": `${timeRange} 已结束 | 老师：${teacher}`,
+        "text_size": "normal",
+        "text_color": "grey"
+      },
+      "margin": "0px 0px 16px 0px"
+    },
+    // 分割线
+    {
+      "tag": "hr",
+      "margin": "0px 0px 16px 0px"
+    },
+    // 应到人数
+    {
+      "tag": "div",
+      "text": {
+        "tag": "plain_text",
+        "content": `👨‍🎓 应到学员：${totalStudents}人`,
+        "text_size": "normal",
+        "text_weight": "bold"
+      },
+      "margin": "0px 0px 8px 0px"
+    },
+    // 签到状态统计
+    ...buildStudentStatusElements(`✅ 已到（${actualSignedCount}人）`, signedStudents, students),
+    // 请假状态统计
+    ...buildStudentStatusElements(`🕒 请假（${actualLeavedCount}人）`, leavedStudents, students),
+    // 缺席状态统计
+    ...buildStudentStatusElements(`❌ 缺席（${actualAbsentCount}人）`, absentStudents, students)
+  ];
+  
   // 严格按照飞书官方文档的卡片 JSON 2.0 结构构建汇总卡片
   const cardJson = {
     "schema": "2.0",
@@ -886,133 +1114,27 @@ exports.buildSummaryCard = function (record, recordId, className, courseName, ca
         "content": `${className}课程汇总`,
         "i18n_content": {
           "zh_cn": `${className}课程汇总`,
-          "en_us": `${className} Course Summary`,
-          "ja_jp": `${className} コースサマリー`
         }
       },
       "enable_forward": true,
       "update_multi": true,
-      "width_mode": "fill",
       "use_custom_translation": false,
-      "enable_forward_interaction": false
+      "enable_forward_interaction": true
     },
     "header": {
       "title": {
         "tag": "plain_text",
         "content": `📊${className}课程汇总`
       },
-      "subtitle": {
-        "tag": "plain_text",
-        "content": timeRange
-      },
       "template": "green",
       "padding": "12px 16px 12px 16px"
     },
     "body": {
-      "direction": "vertical",
+      "direction": "none",
       "padding": "0px 16px 16px 16px",
       "vertical_spacing": "8px",
       "horizontal_align": "left",
-      "elements": [
-        {
-          "tag": "markdown",
-          "content": "🎉 本节课已结束！\n以下是课程汇总信息：",
-          "margin": "0px 0px 12px 0px"
-        },
-        {
-          "tag": "column_set",
-          "direction": "horizontal",
-          "horizontal_spacing": "8px",
-          "horizontal_align": "left",
-          "columns": [
-            {
-              "tag": "column",
-              "width": "weighted",
-              "vertical_align": "top",
-              "elements": [
-                {
-                  "tag": "markdown",
-                  "content": `🏫 校区名称：${campusName}`
-                }
-              ]
-            },
-            {
-              "tag": "column",
-              "width": "weighted",
-              "vertical_align": "top",
-              "elements": [
-                {
-                  "tag": "markdown",
-                  "content": `📚 课程名称：${courseName}`
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "tag": "column_set",
-          "direction": "horizontal",
-          "horizontal_spacing": "8px",
-          "horizontal_align": "left",
-          "columns": [
-            {
-              "tag": "column",
-              "width": "weighted",
-              "vertical_align": "top",
-              "elements": [
-                {
-                  "tag": "markdown",
-                  "content": `👨‍🎓 上课老师：${teacher}`
-                }
-              ]
-            },
-            {
-              "tag": "column",
-              "width": "weighted",
-              "vertical_align": "top",
-              "elements": [
-                {
-                  "tag": "markdown",
-                  "content": `⏰ 上课时间：${timeRange}`
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "tag": "hr",
-          "margin": "12px 0px 12px 0px"
-        },
-        {
-          "tag": "markdown",
-          "content": `👨‍🎓 应到学员：${students.length} 人`
-        },
-        {
-          "tag": "markdown",
-          "content": `✅ 实到学员：${students.length} 人`
-        },
-        ...studentElements,
-        {
-          "tag": "hr",
-          "margin": "12px 0px 12px 0px"
-        },
-        {
-          "tag": "div",
-          "text": {
-            "tag": "plain_text",
-            "content": "本消息由教务机器人自动推送,如有疑问请联系@官方客服",
-            "text_size": "notation",
-            "text_align": "left",
-            "text_color": "grey"
-          },
-          "icon": {
-            "tag": "standard_icon",
-            "token": "robot_filled",
-            "color": "default"
-          },
-          "margin": "0px 0px 0px 0px"
-        }
-      ]
+      "elements": bodyElements
     }
   };
 

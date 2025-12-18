@@ -1,7 +1,7 @@
 const config = require('../config');
 const { logger } = require('./utils');
 const { getTableConfigByName, getBaseRecord, getAllBaseRecords, updateBaseRecord } = require('./base-operations');
-const { sendTestMessage } = require('./message-handler');
+// 打破循环依赖，不直接导入sendTestMessage
 const { signCache } = require('./cache');
 const { buildCardJson, sendCardMessage, buildSummaryCard } = require('./card-builder');
 
@@ -118,6 +118,8 @@ exports.addTimer = (client, tableConfig, classTime, chatId, recordId) => {
   
   classTimeWheel.addTimer(time, async () => {
     console.log(`🔔 上课时间到，开始发送提醒...`);
+    // 动态导入，打破循环依赖
+    const { sendTestMessage } = require('./message-handler');
     await sendTestMessage(client, tableConfig, chatId, classTime, recordId);
     // 执行完自动清除定时器记录
     timers.delete(`${recordId}_class`);
@@ -167,13 +169,175 @@ exports.addEndTimer = (client, recordId, endTime, chatId) => {
       const signInConfig = getTableConfigByName('签到记录');
       const leaveConfig = getTableConfigByName('请假记录');
       
+      let signed = [];
+      let leaved = [];
+      
       if (signInConfig && leaveConfig) {
-        const signed = await getAllBaseRecords(client, signInConfig, `record_id = "${recordId}"`);
-        const leaved = await getAllBaseRecords(client, leaveConfig, `record_id = "${recordId}"`);
+        // 直接调用飞书API获取当前课程的签到和请假记录
+        try {
+          // 获取签到记录
+          const signResponse = await client.request({
+            method: 'GET',
+            url: `/open-apis/bitable/v1/apps/${signInConfig.baseId}/tables/${signInConfig.tableId}/records`,
+            params: {
+              filter: `CurrentValue.[record_id]="${recordId}"`,
+              page_size: 100
+            }
+          });
+          signed = signResponse.data?.items || [];
+          
+          // 获取请假记录
+          const leaveResponse = await client.request({
+            method: 'GET',
+            url: `/open-apis/bitable/v1/apps/${leaveConfig.baseId}/tables/${leaveConfig.tableId}/records`,
+            params: {
+              filter: `CurrentValue.[record_id]="${recordId}"`,
+              page_size: 100
+            }
+          });
+          leaved = leaveResponse.data?.items || [];
+          
+          console.log(`📊 签到记录数: ${signed.length}, 请假记录数: ${leaved.length}`);
+        } catch (error) {
+          console.error(`❌ 获取签到/请假记录失败:`, error.message);
+        }
       }
       
+      // 从recordMessageMap中获取对应的messageId
+      const { recordMessageMap, messageCardMap } = require('./card-builder');
+      const messageId = recordMessageMap.get(recordId);
+      
+      // 分类学员，获取真正的缺勤学员列表
+      const absentStudents = [];
+      
+      // 尝试从messageCardMap获取卡片信息，根据学员状态分类
+      let cardInfo = null;
+      if (messageId) {
+        cardInfo = messageCardMap.get(messageId);
+        console.log(`📋 从messageCardMap获取卡片信息: messageId=${messageId}, cardInfo=${cardInfo ? '找到' : '未找到'}`);
+      }
+      
+      // 如果找到卡片信息，根据学员状态分类
+      if (cardInfo && cardInfo.students && Array.isArray(cardInfo.students)) {
+        console.log(`📊 从messageCardMap获取到学员列表: ${cardInfo.students.length}人`);
+        
+        // 根据messageCardMap中的学员状态分类
+        cardInfo.students.forEach(student => {
+          if (!student.signedIn && !student.askedLeave) {
+            // 没有点任何状态的算缺勤
+            absentStudents.push(student);
+          }
+        });
+      } else {
+        // 否则使用原始逻辑分类
+        console.log(`📋 未从messageCardMap获取到卡片信息，使用原始逻辑分类`);
+        
+        // 计算每个学员的状态
+        snap.students.forEach((student) => {
+          // 检查学员是否签到
+          const isSigned = signed.some(item => {
+            const fields = item.fields;
+            return fields && (
+              (fields['学员名称'] && fields['学员名称'] === student.name) ||
+              (fields['学员姓名'] && fields['学员姓名'] === student.name) ||
+              (fields['学员'] && fields['学员'] === student.name) ||
+              (fields['学员ID'] && fields['学员ID'] === student.id) ||
+              (fields['关联学员'] && Array.isArray(fields['关联学员']) && fields['关联学员'].includes(student.id))
+            );
+          });
+          
+          // 检查学员是否请假
+          const isLeaved = leaved.some(item => {
+            const fields = item.fields;
+            return fields && (
+              (fields['学员名称'] && fields['学员名称'] === student.name) ||
+              (fields['学员姓名'] && fields['学员姓名'] === student.name) ||
+              (fields['学员'] && fields['学员'] === student.name) ||
+              (fields['学员ID'] && fields['学员ID'] === student.id) ||
+              (fields['关联学员'] && Array.isArray(fields['关联学员']) && fields['关联学员'].includes(student.id))
+            );
+          });
+          
+          // 分类学员
+          if (!isSigned && !isLeaved) {
+            // 没有签到且没有请假的算缺勤
+            absentStudents.push(student);
+          }
+        });
+      }
+      
+      // 处理缺勤人员，将缺勤记录添加到请假记录表中
+      const { safeAddRecord } = require('./base-operations');
+      
+      // 遍历所有缺勤学员，添加到请假记录表
+      console.log(`📋 开始处理缺勤人员`);
+      console.log(`📋 缺勤学员数: ${absentStudents.length}`);
+      
+      // 保存缺勤记录ID，用于后续生成补签按钮
+      const absentRecordMap = new Map();
+      
+      for (const student of absentStudents) {
+        // 跳过没有ID的学员
+        if (!student.id) {
+          console.log(`⚠️  学员 ${student.name} 没有ID，跳过缺勤处理`);
+          continue;
+        }
+        
+        console.log(`⚠️  学员 ${student.name} (${student.id}) 缺勤，将添加到请假记录表`);
+        
+        // 构建缺勤记录数据
+        const value = {
+          student_id: student.id,
+          student_name: student.name,
+          campus_name: snap.campusName,
+          course_name: snap.className,
+          class_name: snap.courseName,
+          record_id: snap.recordId,
+          teacher: snap.teacher
+        };
+        
+        // 操作人信息，使用系统默认值
+        const operator = {
+          name: '系统自动记录',
+          id: 'system'
+        };
+        
+        // 向请假记录表添加缺勤记录
+        const addResult = await safeAddRecord(client, value, operator, '缺勤');
+        
+        // 保存缺勤记录ID
+        if (addResult.success) {
+          absentRecordMap.set(student.id, {
+            recordId: addResult.recordId,
+            studentId: student.id,
+            studentName: student.name,
+            addTime: new Date().toISOString()
+          });
+          console.log(`📝 保存缺勤记录ID: ${student.name} -> ${addResult.recordId}`);
+        }
+        
+        // 更新leaved数组，确保后续构建汇总卡片时能包含缺勤记录
+        leaved.push({
+          fields: {
+            '关联学员': [student.id],
+            '签到情况': '缺勤',
+            '姓名': student.name,
+            'record_id': addResult.recordId || ''
+          }
+        });
+      }
+      
+      // 将缺勤记录映射保存到缓存，供构建汇总卡片时使用
+      signCache.set(`absent_record_map:${recordId}`, absentRecordMap);
+      console.log(`📊 缺勤记录映射已保存到缓存，共 ${absentRecordMap.size} 条`);
+      
       // 构建汇总卡片
-      const card = buildSummaryCard(snap.record, snap.recordId, snap.className, snap.courseName, snap.campusName, snap.teacher, snap.assistantTeacher, snap.students, snap.timeRange);
+      const card = buildSummaryCard(snap.record, snap.recordId, snap.className, snap.courseName, snap.campusName, snap.teacher, snap.assistantTeacher, snap.students, snap.timeRange, signed, leaved, messageId);
+      
+      // 输出详细的汇总卡片JSON数据
+      console.log(`
+📋 详细的汇总卡片JSON数据:`);
+      console.log(JSON.stringify(card, null, 2));
       
       // 发送汇总卡片
       await sendCardMessage(client, card, [], snap.recordId);

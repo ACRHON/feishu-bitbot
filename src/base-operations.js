@@ -108,6 +108,8 @@ exports.createBaseRecord = async function (client, tableConfig, recordData) {
   try {
     if (tableConfig && tableConfig.baseId && tableConfig.tableId) {
       console.log(`📝 准备向表格中添加记录: ${tableConfig.name}`);
+      // 输出构建的记录数据，查看使用了哪些字段名
+      console.log(`📋 构建的记录数据:`, JSON.stringify(recordData, null, 2));
       
       const response = await client.request({
         method: 'POST',
@@ -130,9 +132,12 @@ exports.createBaseRecord = async function (client, tableConfig, recordData) {
         console.log(`✅ 新增记录成功，耗时: ${endTime - startTime}ms`);
         return response.data;
       } else {
-        // 请求失败，输出错误信息
-        console.error(`❌ 新增记录失败: ${response.msg || '未知错误'}，耗时: ${endTime - startTime}ms`);
+        // 请求失败，输出完整错误信息
+        console.error(`❌ 新增记录失败，耗时: ${endTime - startTime}ms`);
+        console.error(`📋 响应状态: ${response.status}`);
+        console.error(`📋 响应数据:`, JSON.stringify(response, null, 2));
         console.error(`📋 错误码: ${response.code || '未知'}`);
+        console.error(`📋 错误信息: ${response.msg || '未知错误'}`);
         return null;
       }
     }
@@ -141,9 +146,13 @@ exports.createBaseRecord = async function (client, tableConfig, recordData) {
     return null;
   } catch (error) {
     const endTime = Date.now();
-    console.error(`❌ 新增记录失败: ${error.message}，耗时: ${endTime - startTime}ms`);
+    console.error(`❌ 新增记录异常失败，耗时: ${endTime - startTime}ms`);
+    console.error(`📋 异常信息:`, error.message);
     if (error.response) {
-      console.error(`📋 错误响应:`, error.response.data.msg || '未知错误');
+      console.error(`📋 错误响应:`, JSON.stringify(error.response.data, null, 2));
+      console.error(`📋 错误码:`, error.response.data.code);
+      console.error(`📋 错误信息:`, error.response.data.msg);
+      console.error(`📋 错误详情:`, error.response.data.error);
     }
     return null;
   }
@@ -159,7 +168,7 @@ exports.createBaseRecord = async function (client, tableConfig, recordData) {
  */
 exports.addRecord = async function (client, value, operator, status) {
   // 获取对应表格配置
-  const tableName = (status === "已到" || status === "补课") ? "签到记录" : "请假记录";
+  const tableName = (status === "已到" || status === "补课" || status === "补签") ? "签到记录" : "请假记录";
   console.log(`🔧 正在处理${tableName}操作`);
   
   const tableConfig = exports.getTableConfigByName(tableName);
@@ -174,14 +183,16 @@ exports.addRecord = async function (client, value, operator, status) {
     // 新增记录
     const result = await exports.createBaseRecord(client, tableConfig, recordData);
     if (result) {
-      console.log(`✅ 学员 ${value.student_name} ${tableName}添加成功`);
+      const recordId = result.record?.record_id || result.record_id || null;
+      console.log(`✅ 学员 ${value.student_name} ${tableName}添加成功，记录ID: ${recordId}`);
+      return { success: true, recordId: recordId, data: result };
     } else {
       console.error(`❌ 学员 ${value.student_name} ${tableName}添加失败`);
+      return { success: false };
     }
-    return result;
   } else {
     console.error(`⚠️  未找到${tableName}表配置`);
-    return null;
+    return { success: false };
   }
 };
 
@@ -208,12 +219,33 @@ exports.hasRecord = async function (client, studentId, recordId) {
  * @returns {Promise<boolean>} 是否已经有记录
  */
 exports.alreadySigned = async function (client, stuId, classTime, status = '已到') {
-  const cfg = exports.getTableConfigByName(status === '已到' ? '签到记录' : '请假记录');
-  const res = await client.request({
-    url: `/open-apis/bitable/v1/apps/${cfg.baseId}/tables/${cfg.tableId}/records`,
-    params: { filter: `CurrentValue.[关联学员]="${stuId}" && CurrentValue.[上课时间]=${classTime}` }
-  });
-  return res.data?.items?.length > 0;
+  try {
+    const cfg = exports.getTableConfigByName(status === '已到' ? '签到记录' : '请假记录');
+    
+    // 检查配置是否存在
+    if (!cfg) {
+      console.error(`❌ 未找到${status === '已到' ? '签到记录' : '请假记录'}表配置`);
+      return false;
+    }
+    
+    // 调用飞书API，添加超时设置和错误处理
+    const res = await client.request({
+      url: `/open-apis/bitable/v1/apps/${cfg.baseId}/tables/${cfg.tableId}/records`,
+      params: { 
+        filter: `CurrentValue.[关联学员]="${stuId}" && CurrentValue.[上课时间]="${classTime}"`
+      },
+      timeout: 10000 // 设置10秒超时
+    });
+    
+    return res.data?.items?.length > 0;
+  } catch (error) {
+    console.error(`❌ 检查学员签到状态失败: ${error.message}`);
+    if (error.response) {
+      console.error(`📋 错误响应:`, error.response.data.msg || '未知错误');
+    }
+    // 发生错误时默认返回false，允许继续操作
+    return false;
+  }
 };
 
 /**
@@ -226,26 +258,35 @@ exports.alreadySigned = async function (client, stuId, classTime, status = '已�
  */
 exports.safeAddRecord = async function (client, value, operator, status) {
   const { student_id, student_name, record_id } = value;
-  const key = `${record_id}:${student_id}`;
+  const key = `${record_id}:${student_id}:${status}`;
 
   // ① 内存命中 → 0 RTT
   if (signCache.get(key) === status) {
-    console.log(`内存命中，已${status}，跳过`);
+    console.log(`内存命中，学员 ${student_name} (${student_id}) 已${status}，跳过`);
     return { skipped: true };
   }
   
   // ② 缓存未命中 → 1 次 SELECT
-  // 注意：这里需要获取classTime，暂时使用record_id作为classTime，实际应该从value中获取
+  // 使用record_id作为classTime，确保只检查当前课程的记录
   const classTime = record_id;
-  if (await exports.alreadySigned(client, student_id, classTime, status)) {
+  const alreadySigned = await exports.alreadySigned(client, student_id, classTime, status);
+  if (alreadySigned) {
+    console.log(`数据库已存在记录，学员 ${student_name} (${student_id}) 已${status}，跳过`);
     signCache.set(key, status);
     return { skipped: true };
   }
   
   // ③ 真正插入
-  await exports.addRecord(client, value, operator, status);
-  signCache.set(key, status);        // 写库成功立即写缓存
-  return { success: true };
+  console.log(`准备插入记录，学员 ${student_name} (${student_id}) ${status}`);
+  const addResult = await exports.addRecord(client, value, operator, status);
+  if (addResult.success) {
+    signCache.set(key, status);        // 写库成功立即写缓存
+    console.log(`记录插入成功，学员 ${student_name} (${student_id}) ${status}`);
+    return { success: true, recordId: addResult.recordId };
+  } else {
+    console.error(`记录插入失败，学员 ${student_name} (${student_id}) ${status}`);
+    return { success: false };
+  }
 };
 
 /**
@@ -264,14 +305,15 @@ exports.buildRecordData = function (value, operator, status) {
     "姓名": value.student_name,
     "校区名称": value.campus_name,
     "课程": value.course_name,
+    "课程名称": value.class_name,
     "签到情况": status,
     "关联学员": [value.student_id],
     "操作人": operatorField,
-    "签到方式": "教务机器人"
+    "记录方式": "教务机器人"
   };
   
   // 只有请假状态不添加老师信息
-  if (status !== "请假" && value.teacher) {
+  if (status !== "请假" && status !== "缺勤" && value.teacher) {
     // 分割老师姓名，支持多个老师
     const teachers = value.teacher.split(/\s+/).filter(teacher => teacher.trim() !== '');
     
@@ -281,10 +323,13 @@ exports.buildRecordData = function (value, operator, status) {
       
       // 如果有第二个老师，作为助教老师
       if (teachers.length > 1) {
-        recordData["助教老师"] = teachers[1];
+        recordData["助教老师"] = teachers.slice(1).map(t => t.trim()).join(',');
       }
     }
   }
+  
+  // 输出构建的记录数据，便于调试
+  console.log(`📋 最终构建的记录数据:`, JSON.stringify(recordData, null, 2));
   
   return recordData;
 };
@@ -386,6 +431,24 @@ exports.deleteBaseRecord = async function (client, tableConfig, recordId) {
     console.error(`❌ 删除记录 ${recordId} 失败: ${error.message}，耗时: ${endTime - startTime}ms`);
     return false;
   }
+};
+
+/**
+ * 删除学员的缺勤记录
+ * @param {object} client - Lark 客户端实例
+ * @param {string} absentRecordId - 缺勤记录 ID
+ * @returns {boolean} 删除结果
+ */
+exports.deleteAbsentRecord = async function (client, absentRecordId) {
+  // 获取请假记录表配置
+  const leaveConfig = exports.getTableConfigByName('请假记录');
+  if (!leaveConfig) {
+    console.error(`❌ 未找到请假记录表格配置`);
+    return false;
+  }
+  
+  // 删除缺勤记录
+  return await exports.deleteBaseRecord(client, leaveConfig, absentRecordId);
 };
 
 /**

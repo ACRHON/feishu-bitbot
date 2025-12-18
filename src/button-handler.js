@@ -1,7 +1,7 @@
 const Lark = require('@larksuiteoapi/node-sdk');
 const config = require('../config');
 const { logger } = require('./utils');
-const { getTableConfigByName, createBaseRecord, buildRecordData, addRecord, hasRecord, safeAddRecord } = require('./base-operations');
+const { getTableConfigByName, createBaseRecord, buildRecordData, addRecord, hasRecord, safeAddRecord, deleteAbsentRecord } = require('./base-operations');
 const { updateCardButtons, updateCardElement, batchUpdateCardElements, messageCardMap, recordMessageMap } = require('./card-builder');
 const { ioQueue } = require('./queue');
 const pMap = require('p-map');
@@ -149,6 +149,9 @@ exports.handleCardCallback = async function (client, eventData) {
       case 'add_makeup':
       case 'add_makeup_student':
         actionName = '添加补课';
+        break;
+      case 'makeup_sign':
+        actionName = `学生 ${studentName} 补签`;
         break;
       default:
         actionName = `未知操作: ${action}`;
@@ -400,6 +403,73 @@ exports.handleCardCallback = async function (client, eventData) {
             console.error(`❌ 无法获取学员列表，一键签到失败`);
             console.error(`🔍 当前messageCardMap:`, Array.from(messageCardMap.entries()));
           }
+        } else if (action === 'makeup_sign') {
+          // 处理补签操作
+          console.log(`异步处理学生 ${studentName} 补签`);
+          
+          // 1. 先更新卡片，将补签按钮禁用并修改文案为"✅补"，提升用户体验
+          console.log(`📝 开始更新补签按钮状态`);
+          
+          // 生成补签按钮的element_id，与buildSummaryCard函数中生成的保持一致
+          const shortStudentId = studentId.substring(0, 12).replace(/[^a-zA-Z0-9_]/g, '');
+          const makeupElementId = `makeup_${shortStudentId}`.substring(0, 20);
+          
+          // 获取卡片信息
+          const cardInfo = messageCardMap.get(openMessageId);
+          if (cardInfo && cardInfo.card_id) {
+            // 准备按钮更新数据
+            const makeupButtonUpdate = {
+              text: {
+                tag: 'plain_text',
+                content: '✅补'
+              },
+              disabled: true,
+              type: 'default'
+            };
+            
+            // 执行按钮更新
+            console.log(`📋 开始更新补签按钮: ${makeupElementId}`);
+            const updateResult = await batchUpdateCardElements(cardInfo.card_id, [{
+              element_id: makeupElementId,
+              partial_element: makeupButtonUpdate
+            }]);
+            
+            if (updateResult) {
+              console.log(`✅ 补签按钮更新成功`);
+            } else {
+              console.error(`❌ 补签按钮更新失败`);
+            }
+          }
+          
+          // 2. 删除请假记录
+          if (value.absent_record_id) {
+            console.log(`📝 开始删除学员 ${studentName} 的缺勤记录: ${value.absent_record_id}`);
+            const deleteResult = await deleteAbsentRecord(client, value.absent_record_id);
+            if (deleteResult) {
+              console.log(`✅ 学员 ${studentName} 的缺勤记录删除成功`);
+            } else {
+              console.error(`❌ 学员 ${studentName} 的缺勤记录删除失败`);
+            }
+          }
+          
+          // 3. 添加补签记录到签到表
+          console.log(`📝 开始添加学员 ${studentName} 的补签记录`);
+          
+          // 构建补签记录数据，包含签到时间
+          const makeupValue = {
+            ...value,
+            signTime: new Date().toISOString() // 使用当前时间作为签到时间
+          };
+          
+          // 调用safeAddRecord函数添加补签记录
+          const makeupResult = await safeAddRecord(client, makeupValue, event.operator || event.event?.operator, '补签');
+          if (makeupResult.success) {
+            console.log(`✅ 学员 ${studentName} 补签记录添加成功`);
+          } else {
+            console.error(`❌ 学员 ${studentName} 补签记录添加失败`);
+          }
+          
+          console.log(`📝 已完成学员 ${studentName} 的补签操作`);
         }
       } catch (error) {
         console.error('异步处理卡片回调失败:', error);
