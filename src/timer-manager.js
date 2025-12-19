@@ -36,7 +36,7 @@ class TimeWheel {
     this.timerId = setInterval(() => {
       this.tick();
     }, this.interval);
-    console.log('⏰ 时间轮主定时器已启动');
+    // console.log('⏰ 时间轮主定时器已启动');
   }
   
   // 停止主定时器
@@ -132,7 +132,8 @@ exports.addTimer = (client, tableConfig, classTime, chatId, recordId) => {
     recordId: recordId 
   });
   
-  console.log(`⏰ 添加上课定时器成功: 记录ID=${recordId}, 时间=${new Date(time).toLocaleString()}`);
+  // 简化输出，避免过多日志
+  // console.log(`⏰ 添加上课定时器成功: 记录ID=${recordId}, 时间=${new Date(time).toLocaleString()}`);
 };
 
 /**
@@ -217,54 +218,63 @@ exports.addEndTimer = (client, recordId, endTime, chatId) => {
         console.log(`📋 从messageCardMap获取卡片信息: messageId=${messageId}, cardInfo=${cardInfo ? '找到' : '未找到'}`);
       }
       
-      // 如果找到卡片信息，根据学员状态分类
-      if (cardInfo && cardInfo.students && Array.isArray(cardInfo.students)) {
-        console.log(`📊 从messageCardMap获取到学员列表: ${cardInfo.students.length}人`);
-        
-        // 根据messageCardMap中的学员状态分类
-        cardInfo.students.forEach(student => {
-          if (!student.signedIn && !student.askedLeave) {
-            // 没有点任何状态的算缺勤
-            absentStudents.push(student);
-          }
+      // 计算每个学员的状态，无论是否从messageCardMap获取到卡片信息
+      console.log(`📋 开始计算学员状态，快照中共有 ${snap.students.length} 名学员`);
+      
+      // 计算每个学员的状态
+      snap.students.forEach((student) => {
+        // 检查学员是否签到
+        const isSigned = signed.some(item => {
+          const fields = item.fields;
+          return fields && (
+            (fields['学员名称'] && fields['学员名称'] === student.name) ||
+            (fields['学员姓名'] && fields['学员姓名'] === student.name) ||
+            (fields['学员'] && fields['学员'] === student.name) ||
+            (fields['学员ID'] && fields['学员ID'] === student.id) ||
+            (fields['关联学员'] && Array.isArray(fields['关联学员']) && fields['关联学员'].includes(student.id))
+          );
         });
-      } else {
-        // 否则使用原始逻辑分类
-        console.log(`📋 未从messageCardMap获取到卡片信息，使用原始逻辑分类`);
         
-        // 计算每个学员的状态
-        snap.students.forEach((student) => {
-          // 检查学员是否签到
-          const isSigned = signed.some(item => {
-            const fields = item.fields;
-            return fields && (
-              (fields['学员名称'] && fields['学员名称'] === student.name) ||
-              (fields['学员姓名'] && fields['学员姓名'] === student.name) ||
-              (fields['学员'] && fields['学员'] === student.name) ||
-              (fields['学员ID'] && fields['学员ID'] === student.id) ||
-              (fields['关联学员'] && Array.isArray(fields['关联学员']) && fields['关联学员'].includes(student.id))
-            );
-          });
-          
-          // 检查学员是否请假
-          const isLeaved = leaved.some(item => {
-            const fields = item.fields;
-            return fields && (
-              (fields['学员名称'] && fields['学员名称'] === student.name) ||
-              (fields['学员姓名'] && fields['学员姓名'] === student.name) ||
-              (fields['学员'] && fields['学员'] === student.name) ||
-              (fields['学员ID'] && fields['学员ID'] === student.id) ||
-              (fields['关联学员'] && Array.isArray(fields['关联学员']) && fields['关联学员'].includes(student.id))
-            );
-          });
-          
-          // 分类学员
-          if (!isSigned && !isLeaved) {
-            // 没有签到且没有请假的算缺勤
-            absentStudents.push(student);
-          }
+        // 检查学员是否请假
+        const isLeaved = leaved.some(item => {
+          const fields = item.fields;
+          return fields && (
+            (fields['学员名称'] && fields['学员名称'] === student.name) ||
+            (fields['学员姓名'] && fields['学员姓名'] === student.name) ||
+            (fields['学员'] && fields['学员'] === student.name) ||
+            (fields['学员ID'] && fields['学员ID'] === student.id) ||
+            (fields['关联学员'] && Array.isArray(fields['关联学员']) && fields['关联学员'].includes(student.id))
+          );
         });
-      }
+        
+        // 同时检查卡片中的状态，优先使用卡片中的状态
+        let cardSignedIn = false;
+        let cardAskedLeave = false;
+        
+        if (cardInfo && cardInfo.students) {
+          const cardStudent = cardInfo.students.find(s => s.id === student.id || s.name === student.name);
+          if (cardStudent) {
+            cardSignedIn = cardStudent.signedIn || false;
+            cardAskedLeave = cardStudent.askedLeave || false;
+          }
+        }
+        
+        // 最终状态：卡片中的状态优先，如果卡片中没有状态，则使用签到记录表中的状态，补课学员算已到
+        const finalSignedIn = cardSignedIn || isSigned || student.isMakeup;
+        const finalAskedLeave = cardAskedLeave || isLeaved;
+        
+        console.log(`📋 学员 ${student.name} (${student.id}) 状态 - 卡片签到: ${cardSignedIn}, 实际签到: ${isSigned}, 补课: ${student.isMakeup}, 最终签到: ${finalSignedIn}; 卡片请假: ${cardAskedLeave}, 实际请假: ${isLeaved}, 最终请假: ${finalAskedLeave}`);
+        
+        // 分类学员
+        if (!finalSignedIn && !finalAskedLeave) {
+          // 没有签到且没有请假的算缺勤
+          absentStudents.push(student);
+        } else if (student.isMakeup) {
+          console.log(`📋 学员 ${student.name} (${student.id}) 是补课人员，视为已到`);
+        }
+      });
+      
+      console.log(`📋 学员状态计算完成，缺勤学员数: ${absentStudents.length}`);
       
       // 处理缺勤人员，将缺勤记录添加到请假记录表中
       const { safeAddRecord } = require('./base-operations');
@@ -335,9 +345,8 @@ exports.addEndTimer = (client, recordId, endTime, chatId) => {
       const card = buildSummaryCard(snap.record, snap.recordId, snap.className, snap.courseName, snap.campusName, snap.teacher, snap.assistantTeacher, snap.students, snap.timeRange, signed, leaved, messageId);
       
       // 输出详细的汇总卡片JSON数据
-      console.log(`
-📋 详细的汇总卡片JSON数据:`);
-      console.log(JSON.stringify(card, null, 2));
+     // console.log(`📋 详细的汇总卡片JSON数据:`);
+      //console.log(JSON.stringify(card, null, 2));
       
       // 发送汇总卡片
       await sendCardMessage(client, card, [], snap.recordId);
@@ -437,7 +446,8 @@ exports.addEndTimer = (client, recordId, endTime, chatId) => {
     recordId: recordId 
   });
   
-  console.log(`⏰ 添加下课定时器成功: 记录ID=${recordId}, 时间=${new Date(time).toLocaleString()}`);
+  // 简化输出，避免过多日志
+  // console.log(`⏰ 添加下课定时器成功: 记录ID=${recordId}, 时间=${new Date(time).toLocaleString()}`);
 };
 
 /**
@@ -522,39 +532,40 @@ exports.checkBaseRecords = async function (client) {
         const fields = record.fields;
         const recordId = record.record_id;
         
-        console.log(`
-📝 处理记录 ${recordId}`);
+        // 简化输出，避免过多日志
+        // console.log(`📝 处理记录 ${recordId}`);
         
         // 1. 处理上课时间
         const timeFieldName = baseConfig.timeFieldName;
         if (fields[timeFieldName]) {
           const classTime = fields[timeFieldName];
-          console.log(`   - 上课时间: ${classTime}`);
+          // console.log(`   - 上课时间: ${classTime}`);
           
           // 添加上课定时器
           exports.addTimer(client, baseConfig, classTime, config.feishu.chatId, recordId);
         } else {
-          console.log(`   - 没有上课时间字段，跳过上课定时器`);
+          // console.log(`   - 没有上课时间字段，跳过上课定时器`);
         }
         
         // 2. 处理下课时间
         if (baseConfig.endTimeFieldName && fields[baseConfig.endTimeFieldName]) {
           const endTime = fields[baseConfig.endTimeFieldName];
-          console.log(`   - 下课时间: ${endTime}`);
+          // console.log(`   - 下课时间: ${endTime}`);
           
           // 添加下课定时器
           exports.addEndTimer(client, recordId, endTime, config.feishu.chatId);
         } else {
-          console.log(`   - 没有下课时间字段，跳写下课定时器`);
+          // console.log(`   - 没有下课时间字段，跳写下课定时器`);
         }
       }
     }
     
     console.log(`✅ 多维表格记录检查完成`);
-    console.log(`📋 当前定时器数量: ${exports.getTimerCount()}`);
-    console.log(`   - 上课定时器: ${classTimeWheel.getCount()}`);
-    console.log(`   - 下课定时器: ${endTimeWheel.getCount()}`);
-    console.log(`📋 当前timers Map大小: ${timers.size}`);
+    // 简化输出，避免过多日志
+    // console.log(`📋 当前定时器数量: ${exports.getTimerCount()}`);
+    // console.log(`   - 上课定时器: ${classTimeWheel.getCount()}`);
+    // console.log(`   - 下课定时器: ${endTimeWheel.getCount()}`);
+    // console.log(`📋 当前timers Map大小: ${timers.size}`);
     return true;
   } catch (error) {
     console.error('❌ 检查多维表格记录失败:', error.message);
@@ -596,10 +607,11 @@ exports.updateRecordTimer = async function (client, recordId, tableConfig) {
     }
     
     console.log(`✅ 记录定时器更新完成`);
-    console.log(`📋 当前定时器数量: ${exports.getTimerCount()}`);
-    console.log(`   - 上课定时器: ${classTimeWheel.getCount()}`);
-    console.log(`   - 下课定时器: ${endTimeWheel.getCount()}`);
-    console.log(`📋 当前timers Map大小: ${timers.size}`);
+    // 简化输出，避免过多日志
+    // console.log(`📋 当前定时器数量: ${exports.getTimerCount()}`);
+    // console.log(`   - 上课定时器: ${classTimeWheel.getCount()}`);
+    // console.log(`   - 下课定时器: ${endTimeWheel.getCount()}`);
+    // console.log(`📋 当前timers Map大小: ${timers.size}`);
     return true;
   } catch (error) {
     console.error('❌ 更新记录定时器失败:', error.message);

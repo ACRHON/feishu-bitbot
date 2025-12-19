@@ -92,11 +92,11 @@ exports.sendTestMessage = async function (client, tableConfig, chatId, classTime
           teacher = teachers[0].trim();
           assistantTeacher = '';
         } 
-        // 有两个或更多老师时，第一个是上课老师，其余是助教老师
+        // 有两个或更多老师时，第一个是上课老师，第二个是助教老师，多余的忽略
         else {
           teacher = teachers[0].trim();
-          // 其余老师都填入助教老师，用逗号分隔
-          assistantTeacher = teachers.slice(1).map(t => t.trim()).join(',');
+          // 只取第二个老师作为助教老师，多余的忽略
+          assistantTeacher = teachers[1] ? teachers[1].trim() : '';
         }
       }
     }
@@ -117,9 +117,9 @@ exports.sendTestMessage = async function (client, tableConfig, chatId, classTime
     // 构建详细的消息卡片模板
     const cardJson = buildCardJson(record, recordId, className, courseName, campusName, teacher, assistantTeacher, students, timeRange);
     
-    // 输出详细的消息卡片JSON数据
-    console.log(`\n📋 详细的消息卡片JSON数据:`);
-    console.log(JSON.stringify(cardJson, null, 2));
+    // 输出详细的消息卡片JSON数据（已注释，避免输出过长影响观看）
+    // console.log(`\n📋 详细的消息卡片JSON数据:`);
+    // console.log(JSON.stringify(cardJson, null, 2));
     
     // 步骤1：创建卡片实体，使用与测试文件相同的API调用方式
     console.log(`📤 开始创建卡片实体...`);
@@ -152,26 +152,28 @@ exports.sendTestMessage = async function (client, tableConfig, chatId, classTime
       return;
     }
     
-    // 保存课程快照到缓存，用于后续汇总
-    const courseSnapshot = {
-      record,
-      recordId,
-      className,
-      courseName,
-      campusName,
-      teacher,
-      assistantTeacher,
-      students,
-      timeRange
-    };
-    signCache.set(`${recordId}_snapshot`, courseSnapshot);
-    console.log(`✅ 课程快照已保存到缓存`);
-    
     // 步骤2：使用卡片实体发送消息，调用sendCardMessage函数
     console.log(`📤 开始使用卡片实体发送消息...`);
     try {
-      const messageId = await sendCardMessage(client, cardId, students, recordId, campusName, className, teacher);
+      // 正确传递参数：cardId, students, recordId, campusName, className, courseName, teacher, assistantTeacher
+      const messageId = await sendCardMessage(client, cardId, students, recordId, campusName, className, courseName, teacher, assistantTeacher);
       console.log(`✅ 上课提醒发送成功，消息ID: ${messageId}，card_id: ${cardId}，记录ID: ${recordId}`);
+      
+      // 保存课程快照到缓存，用于后续汇总（在发送消息卡片后创建，确保快照已存在）
+      const courseSnapshot = {
+        record,
+        recordId,
+        className,
+        courseName,
+        campusName,
+        teacher,
+        assistantTeacher,
+        students,
+        timeRange,
+        messageId // 保存消息ID，便于后续关联
+      };
+      signCache.set(`${recordId}_snapshot`, courseSnapshot);
+      console.log(`✅ 课程快照已保存到缓存，快照包含 ${students.length} 名学员`);
     } catch (sendError) {
       console.error('❌ 发送卡片消息失败:', sendError.message);
       return;

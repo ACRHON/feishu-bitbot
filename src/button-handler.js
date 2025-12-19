@@ -97,7 +97,7 @@ exports.handleCardCallback = async function (client, eventData) {
       if (messageIdFromEvent) {
         console.log(`   - 尝试使用messageIdFromEvent查找卡片信息: ${messageIdFromEvent}`);
         cardInfoFromMap = messageCardMap.get(messageIdFromEvent);
-        console.log(`   - 获取到的cardInfo: ${JSON.stringify(cardInfoFromMap, null, 2)}`);
+        // console.log(`   - 获取到的cardInfo: ${JSON.stringify(cardInfoFromMap, null, 2)}`);
         
         // 如果找到卡片信息，将openMessageId也作为键存储到messageCardMap中
         if (cardInfoFromMap) {
@@ -257,7 +257,7 @@ exports.handleCardCallback = async function (client, eventData) {
             // 1. 定义写表函数
             async function signOneStudent(client, student, cardInfo, operator) {
               const { id, name } = student;
-              const { recordId, campusName, courseName, teacher } = cardInfo;
+              const { recordId, campusName, courseName, teacher, assistantTeacher } = cardInfo;
               
               // 1. 检查是否已有记录
               const alreadyHasRecord = await hasRecord(client, id, recordId);
@@ -273,18 +273,25 @@ exports.handleCardCallback = async function (client, eventData) {
               }
               
               // 3. 写签到记录
-              const signInData = {
-                action: 'sign_in',
-                student_id: id,
-                student_name: name,
-                record_id: recordId,
-                campus_name: campusName,
-                course_name: courseName,
-                teacher,
-                sign_in_id: `${id.slice(0, 12)}_sign`,
-                leave_id: `${id.slice(0, 12)}_leave`
-              };
-              await safeAddRecord(client, signInData, operator, '已到');
+              // 合并上课老师和助教老师，确保buildRecordData函数能正确处理
+              let combinedTeachers = teacher;
+              if (assistantTeacher && assistantTeacher.trim()) {
+                combinedTeachers = `${teacher} ${assistantTeacher}`;
+              }
+              
+    const signInData = {
+      action: 'sign_in',
+      student_id: id,
+      student_name: name,
+      record_id: recordId,
+      campus_name: campusName,
+      course_name: cardInfo.className, // 课程字段：课程大类名称
+      class_name: cardInfo.courseName, // 课程名称字段：课程名称
+      teacher: combinedTeachers,
+      sign_in_id: `${id.slice(0, 12)}_sign`,
+      leave_id: `${id.slice(0, 12)}_leave`
+    };
+    await safeAddRecord(client, signInData, operator, '已到');
               
               // 4. 标记学员已经处理过
               student.buttonUpdated = true;

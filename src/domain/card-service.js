@@ -259,6 +259,27 @@ exports.createStudentRow = function (student, recordId, campusName, className, t
  * @returns {object} 消息卡片JSON
  */
 exports.buildCardJson = function (record, recordId, className, courseName, campusName, teacher, assistantTeacher, students, timeRange) {
+  // 处理老师信息，最多显示前两个老师，用空格分隔，处理隐藏字符
+  function processTeachers(mainTeacher, assistantTeachers) {
+    // 合并所有老师
+    let allTeachers = [mainTeacher];
+    if (assistantTeachers) {
+      allTeachers = allTeachers.concat(assistantTeachers.split(','));
+    }
+    
+    // 过滤空值，处理隐藏字符，只保留中文字符和老师职称
+    allTeachers = allTeachers.map(t => {
+      // 移除所有非中文字符、数字、英文、老师职称（如"老师"、"助教"）
+      return t.trim().replace(/[^\u4e00-\u9fa5a-zA-Z0-9\s老师助教]/g, '').trim();
+    }).filter(t => t.length > 0);
+    
+    // 最多显示前两个老师，用空格分隔
+    return allTeachers.slice(0, 2).join(' ');
+  }
+  
+  // 获取处理后的老师列表
+  const processedTeachers = processTeachers(teacher, assistantTeacher);
+
   // 生成学生列表元素
   const studentElements = [];
   students.forEach((student, index) => {
@@ -415,7 +436,7 @@ exports.buildCardJson = function (record, recordId, className, courseName, campu
       "elements": [
         {
           "tag": "markdown",
-          "content": "🎯 本节课开始啦！\n请" + teacher + "做好课堂准备哦~",
+          "content": "🎯 本节课开始啦！\n请" + processedTeachers + "做好课堂准备哦~",
           "text_align": "left",
           "text_size": "normal",
           "margin": "0px 0px 0px 0px"
@@ -475,7 +496,7 @@ exports.buildCardJson = function (record, recordId, className, courseName, campu
               "elements": [
                 {
                   "tag": "markdown",
-                  "content": "👨‍🎓 上课老师：" + teacher,
+                  "content": "👨‍🎓 上课老师：" + processedTeachers,
                   "text_align": "left",
                   "text_size": "normal",
                   "margin": "0px 0px 0px 0px"
@@ -604,7 +625,7 @@ exports.buildCardJson = function (record, recordId, className, courseName, campu
                   "behaviors": [
                         {
                             "type": "open_url",
-                            "default_url": "https://rzg4gvjb2u.feishu.cn/share/base/form/shrcn9VRSmcdpGPYDXDGOdtMlOg?prefill_校区名称=" + encodeURIComponent(campusName) + "&prefill_课程=" + encodeURIComponent(className) + "&prefill_课程名称=" + encodeURIComponent(courseName || "") + "&prefill_上课老师=" + encodeURIComponent(teacher) + "&prefill_助教老师=" + encodeURIComponent(assistantTeacher),
+                            "default_url": "https://rzg4gvjb2u.feishu.cn/share/base/form/shrcn9VRSmcdpGPYDXDGOdtMlOg?prefill_校区名称=" + encodeURIComponent(campusName) + "&prefill_课程=" + encodeURIComponent(className) + "&prefill_课程名称=" + encodeURIComponent(courseName || "") + "&prefill_上课老师=" + encodeURIComponent(teacher) + "&prefill_助教老师=" + encodeURIComponent(assistantTeacher) + "&prefill_备注=" + encodeURIComponent(`${className} ${courseName} ${campusName}`),
                             "pc_url": "",
                             "ios_url": "",
                             "android_url": ""

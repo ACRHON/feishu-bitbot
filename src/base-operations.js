@@ -469,25 +469,40 @@ exports.getStudentIdByName = async function (client, studentName) {
       return null;
     }
     
-    // 直接调用飞书API获取学员信息表记录
+    // 直接调用飞书API获取学员信息表记录（支持分页）
     let allStudents = [];
+    let pageToken = '';
+    let hasMore = true;
+    
     try {
       const appToken = studentConfig.baseId;
       const tableId = studentConfig.tableId;
       
-      const response = await client.request({
-        method: 'GET',
-        url: `/open-apis/bitable/v1/apps/${appToken}/tables/${tableId}/records`,
-        params: {
-          page_size: 100
+      // 循环获取所有页的记录
+      while (hasMore) {
+        const response = await client.request({
+          method: 'GET',
+          url: `/open-apis/bitable/v1/apps/${appToken}/tables/${tableId}/records`,
+          params: {
+            page_size: 100,
+            page_token: pageToken
+          }
+        });
+        
+        if (response.data && response.data.items) {
+          allStudents = allStudents.concat(response.data.items);
         }
-      });
-      
-      if (response.data && response.data.items) {
-        allStudents = response.data.items;
+        
+        // 检查是否还有更多记录
+        hasMore = response.data && response.data.has_more;
+        // 获取下一页的page_token
+        pageToken = response.data && response.data.page_token;
       }
+      
+      console.log(`📋 共获取到 ${allStudents.length} 条学员记录`);
     } catch (apiError) {
       console.log(`❌ API调用失败，耗时: ${Date.now() - startTime}ms`);
+      console.log(`📝 错误详情: ${apiError.message}`);
       return null;
     }
     
@@ -496,7 +511,9 @@ exports.getStudentIdByName = async function (client, studentName) {
       const studentRecord = studentItem.record || studentItem;
       
       if (studentRecord && studentRecord.fields) {
-        let studentNameInBase = studentRecord.fields['姓名'];
+        // 使用配置文件中定义的姓名字段，默认为'姓名'
+        const studentNameField = studentConfig.studentsID || '姓名';
+        let studentNameInBase = studentRecord.fields[studentNameField];
         
         // 处理不同类型的姓名字段值
         if (Array.isArray(studentNameInBase) && studentNameInBase.length > 0) {

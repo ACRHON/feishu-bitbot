@@ -85,17 +85,19 @@ exports.createCardEntity = async function (cardData) {
 };
 
 /**
- * 发送飞书卡片消息
- * @param {object} client - Lark客户端实例
- * @param {string} cardId - 卡片实体ID
+ * 发送卡片消息
+ * @param {object} client - Lark 客户端实例
+ * @param {string|object} cardId - 卡片ID或卡片JSON对象
  * @param {Array} students - 学员列表
  * @param {string} recordId - 记录ID
  * @param {string} campusName - 校区名称
+ * @param {string} className - 课程大类名称
  * @param {string} courseName - 课程名称
  * @param {string} teacher - 老师姓名
+ * @param {string} assistantTeacher - 助教老师姓名
  * @returns {Promise<string>} 消息ID
  */
-exports.sendCardMessage = async function (client, cardId, students = [], recordId = '', campusName = '', courseName = '', teacher = '') {
+exports.sendCardMessage = async function (client, cardId, students = [], recordId = '', campusName = '', className = '', courseName = '', teacher = '', assistantTeacher = '') {
   try {
     // 如果cardId是一个对象，说明是直接传入的卡片JSON，需要先创建卡片实体
     if (typeof cardId === 'object') {
@@ -144,8 +146,10 @@ exports.sendCardMessage = async function (client, cardId, students = [], recordI
     // 如果提供了其他信息，也添加到卡片信息中
     if (recordId) cardInfo.recordId = recordId;
     if (campusName) cardInfo.campusName = campusName;
-    if (courseName) cardInfo.courseName = courseName;
+    if (className) cardInfo.className = className; // 课程大类名称
+    if (courseName) cardInfo.courseName = courseName; // 课程名称
     if (teacher) cardInfo.teacher = teacher;
+    if (assistantTeacher) cardInfo.assistantTeacher = assistantTeacher;
     
     // 存储message_id和卡片信息的对应关系
     exports.messageCardMap.set(messageId, cardInfo);
@@ -429,6 +433,27 @@ exports.getHeaderTemplateByCourse = function (className) {
  * @returns {object} 消息卡片JSON
  */
 exports.buildClassReminderCard = function (record, recordId, className, courseName, campusName, teacher, assistantTeacher, students, timeRange) {
+  // 处理老师信息，最多显示前两个老师，用空格分隔，处理隐藏字符
+  function processTeachers(mainTeacher, assistantTeachers) {
+    // 合并所有老师
+    let allTeachers = [mainTeacher];
+    if (assistantTeachers) {
+      allTeachers = allTeachers.concat(assistantTeachers.split(','));
+    }
+    
+    // 过滤空值，处理隐藏字符，只保留中文字符和老师职称
+    allTeachers = allTeachers.map(t => {
+      // 移除所有非中文字符、数字、英文、老师职称（如"老师"、"助教"）
+      return t.trim().replace(/[^\u4e00-\u9fa5a-zA-Z0-9\s老师助教]/g, '').trim();
+    }).filter(t => t.length > 0);
+    
+    // 最多显示前两个老师，用空格分隔
+    return allTeachers.slice(0, 2).join(' ');
+  }
+  
+  // 获取处理后的老师列表
+  const processedTeachers = processTeachers(teacher, assistantTeacher);
+  
   // 存储学生ID和名字的映射关系
   students.forEach(student => {
     exports.studentIdNameMap.set(student.id, student.name);
@@ -592,7 +617,7 @@ exports.buildClassReminderCard = function (record, recordId, className, courseNa
       "elements": [
         {
           "tag": "markdown",
-          "content": "🎯 本节课开始啦！\n请" + teacher + "做好课堂准备哦~",
+          "content": "🎯 本节课开始啦！\n请" + processedTeachers + "做好课堂准备哦~",
           "text_align": "left",
           "text_size": "normal",
           "margin": "0px 0px 0px 0px"
@@ -652,7 +677,7 @@ exports.buildClassReminderCard = function (record, recordId, className, courseNa
               "elements": [
                 {
                   "tag": "markdown",
-                  "content": "👨‍🎓 上课老师：" + teacher,
+                  "content": "👨‍🎓 上课老师：" + processedTeachers,
                   "text_align": "left",
                   "text_size": "normal",
                   "margin": "0px 0px 0px 0px"
@@ -689,7 +714,7 @@ exports.buildClassReminderCard = function (record, recordId, className, courseNa
         },
         {
           "tag": "markdown",
-          "content": "👨‍🎓 应到学员：" + students.length + " 人",
+          "content": "👨‍🎓 应到学员：" + students.filter(s => !s.isMakeup).length + " 人",
           "text_align": "left",
           "text_size": "normal",
           "margin": "0px 0px 0px 0px"
@@ -781,7 +806,7 @@ exports.buildClassReminderCard = function (record, recordId, className, courseNa
                     "behaviors": [
                           {
                               "type": "open_url",
-                              "default_url": "https://rzg4gvjb2u.feishu.cn/share/base/form/shrcn9VRSmcdpGPYDXDGOdtMlOg?prefill_校区名称=" + encodeURIComponent(campusName) + "&prefill_课程=" + encodeURIComponent(className) + "&prefill_课程名称=" + encodeURIComponent(courseName || "") + "&prefill_上课老师=" + encodeURIComponent(teacher) + "&prefill_助教老师=" + encodeURIComponent(assistantTeacher),
+                              "default_url": "https://rzg4gvjb2u.feishu.cn/share/base/form/shrcn9VRSmcdpGPYDXDGOdtMlOg?prefill_校区名称=" + encodeURIComponent(campusName) + "&prefill_课程=" + encodeURIComponent(className) + "&prefill_课程名称=" + encodeURIComponent(courseName || "") + "&prefill_上课老师=" + encodeURIComponent(teacher) + "&prefill_助教老师=" + encodeURIComponent(assistantTeacher) + "&prefill_备注=" + encodeURIComponent(recordId),
                               "pc_url": "",
                               "ios_url": "",
                               "android_url": ""
@@ -837,6 +862,27 @@ exports.buildClassReminderCard = function (record, recordId, className, courseNa
  * @returns {object} 消息卡片JSON
  */
 exports.buildSummaryCard = function (record, recordId, className, courseName, campusName, teacher, assistantTeacher, students, timeRange, signed = [], leaved = [], messageId = '') {
+  // 处理老师信息，最多显示前两个老师，用空格分隔，处理隐藏字符
+  function processTeachers(mainTeacher, assistantTeachers) {
+    // 合并所有老师
+    let allTeachers = [mainTeacher];
+    if (assistantTeachers) {
+      allTeachers = allTeachers.concat(assistantTeachers.split(','));
+    }
+    
+    // 过滤空值，处理隐藏字符，只保留中文字符、数字、英文和老师职称
+    allTeachers = allTeachers.map(t => {
+      // 移除所有非中文字符、数字、英文、老师职称（如"老师"、"助教"）
+      return t.trim().replace(/[^\u4e00-\u9fa5a-zA-Z0-9\s老师助教]/g, '').trim();
+    }).filter(t => t.length > 0);
+    
+    // 最多显示前两个老师，用空格分隔
+    return allTeachers.slice(0, 2).join(' ');
+  }
+  
+  // 获取处理后的老师列表
+  const processedTeachers = processTeachers(teacher, assistantTeacher);
+  
   // 分类学员列表
   const signedStudents = [];
   const leavedStudents = [];
@@ -855,12 +901,17 @@ exports.buildSummaryCard = function (record, recordId, className, courseName, ca
     
     // 根据messageCardMap中的学员状态分类
     cardInfo.students.forEach(student => {
-      if (student.signedIn) {
+      // 查找对应的原始学员对象，获取isMakeup标志，使用trim()处理姓名以避免空白字符问题
+      const originalStudent = students.find(s => s.id === student.id || s.name.trim() === student.name.trim());
+      const isMakeup = originalStudent?.isMakeup || false;
+      
+      if (student.signedIn || isMakeup) {
+        // 签到了或者是补课人员的算已到
         signedStudents.push(student.name);
       } else if (student.askedLeave) {
         leavedStudents.push(student.name);
       } else {
-        // 没有点任何状态的算缺勤
+        // 没有点任何状态且不是补课人员的算缺勤
         absentStudents.push(student.name);
       }
     });
@@ -872,44 +923,49 @@ exports.buildSummaryCard = function (record, recordId, className, courseName, ca
     students.forEach((student, index) => {
       // 检查学员是否签到
       const isSigned = signed.some(item => {
-        // 尝试多种方式匹配学员，包括姓名和ID
+        // 尝试多种方式匹配学员，包括姓名和ID，使用trim()处理姓名以避免空白字符问题
         const fields = item.fields;
         return fields && (
-          (fields['学员名称'] && fields['学员名称'] === student.name) ||
-          (fields['学员姓名'] && fields['学员姓名'] === student.name) ||
-          (fields['学员'] && fields['学员'] === student.name) ||
+          (fields['学员名称'] && fields['学员名称'].trim() === student.name.trim()) ||
+          (fields['学员姓名'] && fields['学员姓名'].trim() === student.name.trim()) ||
+          (fields['学员'] && fields['学员'].trim() === student.name.trim()) ||
           (fields['学员ID'] && fields['学员ID'] === student.id)
         );
       });
       
       // 检查学员是否请假
       const isLeaved = leaved.some(item => {
+        // 尝试多种方式匹配学员，包括姓名和ID，使用trim()处理姓名以避免空白字符问题
         const fields = item.fields;
         return fields && (
-          (fields['学员名称'] && fields['学员名称'] === student.name) ||
-          (fields['学员姓名'] && fields['学员姓名'] === student.name) ||
-          (fields['学员'] && fields['学员'] === student.name) ||
+          (fields['学员名称'] && fields['学员名称'].trim() === student.name.trim()) ||
+          (fields['学员姓名'] && fields['学员姓名'].trim() === student.name.trim()) ||
+          (fields['学员'] && fields['学员'].trim() === student.name.trim()) ||
           (fields['学员ID'] && fields['学员ID'] === student.id)
         );
       });
       
       // 分类学员
-      if (isSigned) {
+      if (isSigned || student.isMakeup) {
+        // 签到了或者是补课人员的算已到
         signedStudents.push(student.name);
       } else if (isLeaved) {
         leavedStudents.push(student.name);
       } else {
-        // 不点请假和签到的算缺席
+        // 没有点任何状态且不是补课人员的算缺席
         absentStudents.push(student.name);
       }
     });
   }
   
   // 计算统计数据
-  const totalStudents = students.length;
+  // 应到人数：只计算非补课人员
+  const totalStudents = students.filter(s => !s.isMakeup).length;
+  // 实际到课人数：包含补课人员
   const actualSignedCount = signedStudents.length;
   const actualLeavedCount = leavedStudents.length;
   const actualAbsentCount = absentStudents.length;
+  // 完成率：只基于非补课人员计算
   const completionRate = totalStudents > 0 ? Math.round((actualSignedCount / totalStudents) * 100) : 0;
   
   // 生成完成率状态图标
@@ -945,8 +1001,8 @@ exports.buildSummaryCard = function (record, recordId, className, courseName, ca
       // 对于缺勤学员，需要为每个学员添加补签按钮
       if (status.includes('缺席')) {
         students.forEach((studentName, index) => {
-          // 查找对应的学员对象
-          const student = studentList.find(s => s.name === studentName);
+          // 查找对应的学员对象，使用trim()处理姓名以避免空白字符问题
+          const student = studentList.find(s => s.name.trim() === studentName.trim());
           if (student) {
             // 获取缺勤记录信息
             const absentRecord = absentRecordMap.get(student.id);
@@ -1075,7 +1131,7 @@ exports.buildSummaryCard = function (record, recordId, className, courseName, ca
       "tag": "div",
       "text": {
         "tag": "plain_text",
-        "content": `${timeRange} 已结束 | 老师：${teacher}`,
+        "content": `${timeRange} 已结束 | 老师：${processedTeachers}`,
         "text_size": "normal",
         "text_color": "grey"
       },
@@ -1086,16 +1142,16 @@ exports.buildSummaryCard = function (record, recordId, className, courseName, ca
       "tag": "hr",
       "margin": "0px 0px 16px 0px"
     },
-    // 应到人数
+    // 应到人数和实到人数
     {
       "tag": "div",
       "text": {
         "tag": "plain_text",
-        "content": `👨‍🎓 应到学员：${totalStudents}人`,
-        "text_size": "normal",
+        "content": `👨‍🎓 应到学员：${totalStudents}人 ✅ 实到学员：${actualSignedCount}人`,
+        "text_size": "heading",
         "text_weight": "bold"
       },
-      "margin": "0px 0px 8px 0px"
+      "margin": "0px 0px 16px 0px"
     },
     // 签到状态统计
     ...buildStudentStatusElements(`✅ 已到（${actualSignedCount}人）`, signedStudents, students),
@@ -1138,9 +1194,9 @@ exports.buildSummaryCard = function (record, recordId, className, courseName, ca
     }
   };
 
-  // 输出汇总消息卡片创建时的 JSON 数据，方便调试
-  console.log(`\n📋 汇总卡片 JSON 数据:`);
-  console.log(JSON.stringify(cardJson, null, 2));
+  // 输出汇总消息卡片创建时的 JSON 数据，方便调试（已注释，避免输出过长影响观看）
+  // console.log(`\n📋 汇总卡片 JSON 数据:`);
+  // console.log(JSON.stringify(cardJson, null, 2));
 
   return cardJson;
 };
@@ -1312,7 +1368,7 @@ exports.updateCardButtons = async function (client, messageId, studentName, acti
   let cardInfo = exports.messageCardMap.get(messageId);
   let actualMessageId = messageId;
   console.log(`   - messageId: ${messageId}`);
-  console.log(`   - 获取到的cardInfo: ${JSON.stringify(cardInfo, null, 2)}`);
+  // console.log(`   - 获取到的cardInfo: ${JSON.stringify(cardInfo, null, 2)}`);
   
   // 如果找到了卡片信息，将openMessageId也作为键存储到messageCardMap中
   if (cardInfo) {
@@ -1339,7 +1395,7 @@ exports.updateCardButtons = async function (client, messageId, studentName, acti
         console.log(`✅ 通过recordId找到messageId: ${msgId}`);
         actualMessageId = msgId;
         cardInfo = exports.messageCardMap.get(actualMessageId);
-        console.log(`   - 通过新messageId获取到的cardInfo: ${JSON.stringify(cardInfo, null, 2)}`);
+        // console.log(`   - 通过新messageId获取到的cardInfo: ${JSON.stringify(cardInfo, null, 2)}`);
         
         // 如果找到卡片信息，并且传入的messageId是openMessageId，将openMessageId也作为键存储
         if (cardInfo && messageId !== msgId && messageId.startsWith('om_')) {
@@ -1366,10 +1422,10 @@ exports.updateCardButtons = async function (client, messageId, studentName, acti
       // 检查卡片信息中是否包含学员相关信息
       if (info.students && Array.isArray(info.students)) {
         const hasStudent = info.students.some(student => {
-          const match = student.id === studentId || student.name === studentName;
-          console.log(`     - 学员 ${student.name} (${student.id}) 匹配: ${match}`);
-          return match;
-        });
+        const match = student.id === studentId || student.name.trim() === studentName.trim();
+        console.log(`     - 学员 ${student.name} (${student.id}) 匹配: ${match}`);
+        return match;
+      });
         if (hasStudent) {
           console.log(`✅ 找到包含学员 ${studentName} 的卡片，messageId: ${msgId}`);
           actualMessageId = msgId;
@@ -1501,8 +1557,8 @@ exports.updateCardButtons = async function (client, messageId, studentName, acti
       // 获取最新的卡片信息
       const latestCardInfo = exports.messageCardMap.get(actualMessageId) || exports.messageCardMap.get(messageId);
       if (latestCardInfo && latestCardInfo.students) {
-        // 查找对应学员
-        const studentIndex = latestCardInfo.students.findIndex(s => s.id === studentId || s.name === studentName);
+        // 查找对应学员，使用trim()处理姓名以避免空白字符问题
+        const studentIndex = latestCardInfo.students.findIndex(s => s.id === studentId || s.name.trim() === studentName.trim());
         if (studentIndex !== -1) {
           // 更新学员的签到状态
           latestCardInfo.students[studentIndex].signedIn = action === 'sign_in';
@@ -1545,8 +1601,8 @@ exports.updateCardButtons = async function (client, messageId, studentName, acti
         // 获取最新的卡片信息
         const latestCardInfo = exports.messageCardMap.get(actualMessageId) || exports.messageCardMap.get(messageId);
         if (latestCardInfo && latestCardInfo.students) {
-          // 查找对应学员
-          const studentIndex = latestCardInfo.students.findIndex(s => s.id === studentId || s.name === studentName);
+          // 查找对应学员，使用trim()处理姓名以避免空白字符问题
+        const studentIndex = latestCardInfo.students.findIndex(s => s.id === studentId || s.name.trim() === studentName.trim());
           if (studentIndex !== -1) {
             // 更新学员的签到状态
             latestCardInfo.students[studentIndex].signedIn = action === 'sign_in';
