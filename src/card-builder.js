@@ -2,6 +2,217 @@ const Lark = require('@larksuiteoapi/node-sdk');
 const axios = require('axios');
 const config = require('../config');
 const { logger } = require('./utils');
+const Mustache = require('mustache');
+
+/**
+ * 卡片模板缓存，实现Flyweight模式
+ */
+const cardTemplates = {
+  // 课程提醒卡片模板
+  classReminder: {
+    config: {
+      wide_screen_mode: true,
+      enable_forward: true
+    },
+    header: {
+      template: 'blue',
+      title: {
+        tag: 'plain_text',
+        content: '{{title}}'
+      }
+    },
+    elements: [
+      {
+        tag: 'div',
+        text: {
+          tag: 'lark_md',
+          content: '### {{campusName}} {{className}} {{courseName}}\n**上课时间**: {{timeRange}}\n**老师**: {{teacher}}\n**助教**: {{assistantTeacher}}'
+        }
+      },
+      {
+        tag: 'hr'
+      },
+      {
+        tag: 'div',
+        text: {
+          tag: 'lark_md',
+          content: '### 学员列表'
+        }
+      },
+      {
+        tag: 'div',
+        text: {
+          tag: 'lark_md',
+          content: '{{studentList}}'
+        }
+      },
+      {
+        tag: 'div',
+        fields: [
+          {
+            is_short: true,
+            text: {
+              tag: 'lark_md',
+              content: '**总人数**: {{totalStudents}}'
+            }
+          },
+          {
+            is_short: true,
+            text: {
+              tag: 'lark_md',
+              content: '**已签到**: 0'
+            }
+          },
+          {
+            is_short: true,
+            text: {
+              tag: 'lark_md',
+              content: '**已请假**: 0'
+            }
+          },
+          {
+            is_short: true,
+            text: {
+              tag: 'lark_md',
+              content: '**缺勤**: 0'
+            }
+          }
+        ]
+      },
+      {
+        tag: 'action',
+        actions: [
+          {
+            tag: 'button',
+            text: {
+              tag: 'plain_text',
+              content: '一键签到'
+            },
+            type: 'primary',
+            element_id: 'sign_in_all_btn',
+            behaviors: [
+              {
+                type: 'callback',
+                value: {
+                  action: 'sign_in_all',
+                  record_id: '{{recordId}}',
+                  student_count: '{{totalStudents}}'
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  // 汇总卡片模板
+  summary: {
+    config: {
+      wide_screen_mode: true,
+      enable_forward: true
+    },
+    header: {
+      template: 'green',
+      title: {
+        tag: 'plain_text',
+        content: '{{title}}'
+      }
+    },
+    elements: [
+      {
+        tag: 'div',
+        text: {
+          tag: 'lark_md',
+          content: '### {{campusName}} {{className}} {{courseName}}\n**上课时间**: {{timeRange}}\n**老师**: {{teacher}}\n**助教**: {{assistantTeacher}}'
+        }
+      },
+      {
+        tag: 'hr'
+      },
+      {
+        tag: 'div',
+        text: {
+          tag: 'lark_md',
+          content: '### 学员签到情况汇总'
+        }
+      },
+      {
+        tag: 'div',
+        fields: [
+          {
+            is_short: true,
+            text: {
+              tag: 'lark_md',
+              content: '**总人数**: {{totalStudents}}'
+            }
+          },
+          {
+            is_short: true,
+            text: {
+              tag: 'lark_md',
+              content: '**已签到**: {{signedCount}}'
+            }
+          },
+          {
+            is_short: true,
+            text: {
+              tag: 'lark_md',
+              content: '**已请假**: {{leavedCount}}'
+            }
+          },
+          {
+            is_short: true,
+            text: {
+              tag: 'lark_md',
+              content: '**缺勤**: {{absentCount}}'
+            }
+          }
+        ]
+      },
+      {
+        tag: 'div',
+        text: {
+          tag: 'lark_md',
+          content: '{{studentSummary}}'
+        }
+      }
+    ]
+  }
+};
+
+/**
+ * 卡片模板工厂，实现Flyweight模式
+ */
+class CardTemplateFactory {
+  constructor() {
+    this.templates = cardTemplates;
+  }
+  
+  /**
+   * 获取卡片模板
+   * @param {string} type - 模板类型
+   * @returns {object} 卡片模板
+   */
+  getTemplate(type) {
+    return this.templates[type] || this.templates.classReminder;
+  }
+  
+  /**
+   * 使用模板和数据渲染卡片
+   * @param {string} type - 模板类型
+   * @param {object} data - 渲染数据
+   * @returns {object} 渲染后的卡片
+   */
+  render(type, data) {
+    const template = this.getTemplate(type);
+    // 使用Mustache渲染模板
+    const renderedCard = JSON.parse(Mustache.render(JSON.stringify(template), data));
+    return renderedCard;
+  }
+}
+
+// 创建模板工厂单例
+const cardTemplateFactory = new CardTemplateFactory();
 
 /**
  * 保存消息ID和对应的卡片内容，用于后续更新卡片

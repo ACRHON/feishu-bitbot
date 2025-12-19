@@ -1,6 +1,49 @@
 const config = require('../config');
 const { logger, processField, processOperatorInfo } = require('./utils');
-const { signCache } = require('./cache');
+const { 
+  signCache, 
+  studentCache, 
+  studentNameMap, 
+  getStudentIdByName: getStudentIdFromCache, 
+  setStudentInfo, 
+  setStudentsInfo,
+  apiCache,
+  generateApiCacheKey,
+  getApiCache,
+  setApiCache
+} = require('./cache');
+
+/**
+ * 通用API调用包装函数，带缓存机制
+ * @param {object} client - Lark客户端实例
+ * @param {object} options - API请求选项
+ * @param {boolean} useCache - 是否使用缓存
+ * @returns {object} API响应结果
+ */
+async function callApiWithCache(client, options, useCache = true) {
+  if (!useCache) {
+    return await client.request(options);
+  }
+  
+  // 生成缓存键
+  const cacheKey = generateApiCacheKey(options.url, options.params || {});
+  
+  // 检查缓存
+  const cachedResult = getApiCache(cacheKey);
+  if (cachedResult) {
+    console.log(`📋 API缓存命中: ${options.url}`);
+    return cachedResult;
+  }
+  
+  // 缓存未命中，调用API
+  console.log(`📋 API缓存未命中: ${options.url}`);
+  const result = await client.request(options);
+  
+  // 设置缓存
+  setApiCache(cacheKey, result);
+  
+  return result;
+}
 
 /**
  * 检查多维表格配置是否完整
@@ -29,7 +72,7 @@ exports.getTableConfigByName = function (name) {
 exports.getBaseRecord = async function (client, tableConfig, recordId) {
   try {
     if (tableConfig && tableConfig.baseId && tableConfig.tableId) {
-      const response = await client.request({
+      const response = await callApiWithCache(client, {
         method: 'GET',
         url: `/open-apis/bitable/v1/apps/${tableConfig.baseId}/tables/${tableConfig.tableId}/records/${recordId}`
       });
@@ -459,9 +502,21 @@ exports.deleteAbsentRecord = async function (client, absentRecordId) {
  */
 exports.getStudentIdByName = async function (client, studentName) {
   const startTime = Date.now();
-  console.log(`📋 开始查询学员ID: ${studentName}`);
+  const trimmedName = String(studentName).trim();
+  console.log(`📋 开始查询学员ID: ${trimmedName}`);
   
   try {
+    // 1. 先从缓存中查找
+    const cachedStudentId = getStudentIdFromCache(trimmedName);
+    if (cachedStudentId) {
+      const endTime = Date.now();
+      console.log(`✅ 缓存命中: ${trimmedName}，耗时: ${endTime - startTime}ms`);
+      return cachedStudentId;
+    }
+    
+    console.log(`📋 缓存未命中: ${trimmedName}，开始从API获取`);
+    
+    // 2. 缓存未命中，从API获取学员信息
     // 获取学员信息表格配置
     const studentConfig = exports.getTableConfigByName('学员信息');
     if (!studentConfig) {
@@ -469,7 +524,7 @@ exports.getStudentIdByName = async function (client, studentName) {
       return null;
     }
     
-    // 直接调用飞书API获取学员信息表记录（支持分页）
+    // 直接调用飞书API获取学员信息表记录，使用过滤参数只查询特定姓名的学员
     let allStudents = [];
     let pageToken = '';
     let hasMore = true;
@@ -477,15 +532,20 @@ exports.getStudentIdByName = async function (client, studentName) {
     try {
       const appToken = studentConfig.baseId;
       const tableId = studentConfig.tableId;
+      const studentNameField = studentConfig.studentsID || '姓名';
+      
+      // 构建过滤条件，只查询姓名匹配的学员
+      const filter = `{"field_name":"${studentNameField}","filter_type":"text","text":"${trimmedName}"}`;
       
       // 循环获取所有页的记录
       while (hasMore) {
-        const response = await client.request({
+        const response = await callApiWithCache(client, {
           method: 'GET',
           url: `/open-apis/bitable/v1/apps/${appToken}/tables/${tableId}/records`,
           params: {
             page_size: 100,
-            page_token: pageToken
+            page_token: pageToken,
+            filter: filter // 添加过滤参数
           }
         });
         
@@ -506,7 +566,10 @@ exports.getStudentIdByName = async function (client, studentName) {
       return null;
     }
     
-    // 查找匹配的学员
+    // 3. 处理获取到的学员信息，存入缓存
+    const studentsToCache = [];
+    let matchedStudentId = null;
+    
     for (const studentItem of allStudents) {
       const studentRecord = studentItem.record || studentItem;
       
@@ -532,24 +595,44 @@ exports.getStudentIdByName = async function (client, studentName) {
         
         // 确保比对值都是字符串类型，并去除两端空白字符
         studentNameInBase = String(studentNameInBase).trim();
-        const targetStudentName = String(studentName).trim();
+        const studentId = studentRecord.record_id || studentRecord.id;
         
+        // 构建学员信息对象
+        const studentInfo = {
+          id: studentId,
+          name: studentNameInBase,
+          fields: studentRecord.fields
+        };
         
-        // 进行比对
-        if (studentNameInBase === targetStudentName) {
-          const endTime = Date.now();
-          console.log(`✅ 匹配成功: ${targetStudentName}，耗时: ${endTime - startTime}ms`);
-          return studentRecord.record_id || studentRecord.id;
+        // 添加到缓存列表
+        studentsToCache.push(studentInfo);
+        
+        // 检查是否匹配目标学员
+        if (studentNameInBase === trimmedName) {
+          matchedStudentId = studentId;
         }
       }
     }
     
+    // 4. 批量更新缓存
+    if (studentsToCache.length > 0) {
+      setStudentsInfo(studentsToCache);
+      console.log(`✅ 已将 ${studentsToCache.length} 条学员信息存入缓存`);
+    }
+    
     const endTime = Date.now();
-    console.log(`❌ 未匹配到: ${studentName}，耗时: ${endTime - startTime}ms`);
-    return null;
+    
+    if (matchedStudentId) {
+      console.log(`✅ 匹配成功: ${trimmedName}，耗时: ${endTime - startTime}ms`);
+      return matchedStudentId;
+    } else {
+      console.log(`❌ 未匹配到: ${trimmedName}，耗时: ${endTime - startTime}ms`);
+      return null;
+    }
   } catch (error) {
     const endTime = Date.now();
     console.log(`❌ 查询失败，耗时: ${endTime - startTime}ms`);
+    console.error(`📝 错误详情: ${error.message}`);
     return null;
   }
 };

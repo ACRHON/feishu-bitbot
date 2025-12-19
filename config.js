@@ -5,12 +5,12 @@ module.exports = {
   },
   // 飞书应用配置
   feishu: {
-    appId: 'cli_a9bd0030fdfb5bc4',
-    appSecret: 'p1PRcONGU0te59pc0Bo9ZfP7KioICVUC',
-    verificationToken: 'cqng2xk82QrhRhQSXIkk3dAq7W1hj81d',
-    encryptKey: 'BHI3kULwzieYl7V4R1kHBc5ucT3pGFUt',
+    appId: process.env.FEISHU_APP_ID || 'cli_a9bd0030fdfb5bc4',
+    appSecret: process.env.FEISHU_APP_SECRET || 'p1PRcONGU0te59pc0Bo9ZfP7KioICVUC',
+    verificationToken: process.env.FEISHU_VERIFICATION_TOKEN || 'cqng2xk82QrhRhQSXIkk3dAq7W1hj81d',
+    encryptKey: process.env.FEISHU_ENCRYPT_KEY || 'BHI3kULwzieYl7V4R1kHBc5ucT3pGFUt',
     // 机器人所在群聊的 open_id 或 chat_id
-    chatId: 'oc_988154a5f7f52a4d78d456fcd02b3c86',
+    chatId: process.env.FEISHU_CHAT_ID || 'oc_988154a5f7f52a4d78d456fcd02b3c86',
   },
   // 多维表格配置列表
   bases: [
@@ -53,6 +53,40 @@ module.exports = {
       tableId: 'tblBB7eEDBgGbmCm',
     }
   ],
+  // 表格名称常量
+  tableNames: {
+    SCHEDULE_MANAGEMENT: '排课管理',
+    STUDENT_INFO: '学员信息',
+    SIGN_IN_RECORD: '签到记录',
+    LEAVE_RECORD: '请假记录'
+  },
+  // 签到状态常量
+  signStatus: {
+    PRESENT: '已到',
+    MAKEUP: '补课',
+    SUPPLEMENT: '补签',
+    ABSENT: '缺勤',
+    LEAVE: '请假'
+  },
+  // 事件类型常量
+  eventTypes: {
+    MESSAGE_RECEIVE: 'im.message.receive_v1',
+    BITABLE_RECORD_CHANGED: 'drive.file.bitable_record_changed_v1',
+    BITABLE_FIELD_CHANGED: 'drive.file.bitable_field_changed_v1',
+    CARD_CALLBACK: 'interactive.message.callback_v1',
+    CARD_ACTION_TRIGGER: 'card.action.trigger'
+  },
   // 定时检查间隔（毫秒）
   checkInterval: 60000,
+  // 缓存配置
+  cache: {
+    studentCache: {
+      ttl: 3600,
+      maxKeys: 10000
+    },
+    apiCache: {
+      ttl: 5,
+      maxKeys: 500
+    }
+  }
 };
