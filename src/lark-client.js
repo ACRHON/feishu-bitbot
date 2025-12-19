@@ -1,36 +1,23 @@
-const Lark = require('@larksuiteoapi/node-sdk');
 const config = require('../config');
 const { logger } = require('./utils');
+const adapterManager = require('./adapters/adapter-manager');
 
-// 基础配置
-const baseConfig = {
-  appId: config.feishu.appId,
-  appSecret: config.feishu.appSecret,
-  // disableTokenCache为false时，SDK会自动管理租户token的获取与刷新，无需手动传递
-  disableTokenCache: false,
-  // HTTP请求重试配置
-  httpConfig: {
-    // 超时时间（毫秒）
-    timeout: 10000,
-    // 重试配置
-    retryConfig: {
-      // 最大重试次数
-      maxAttempts: 3,
-      // 初始重试延迟（毫秒）
-      initialDelay: 500,
-      // 最大重试延迟（毫秒）
-      maxDelay: 5000,
-      // 重试条件：网络错误、超时、5xx状态码
-      shouldRetry: (err) => {
-        if (err?.response) {
-          const status = err.response.status;
-          return status >= 500 && status < 600;
-        }
-        return true; // 网络错误或超时
-      }
-    }
-  }
+// 初始化适配器管理器
+const initAdapter = async () => {
+  await adapterManager.initialize({
+    appId: config.feishu.appId,
+    appSecret: config.feishu.appSecret
+  });
 };
+
+// 立即初始化适配器
+initAdapter().catch(err => {
+  logger.error(`❌ 适配器初始化失败: ${err.message}`);
+  process.exit(1);
+});
+
+// 导出适配器管理器，方便其他模块使用
+exports.adapterManager = adapterManager;
 
 /**
  * LarkClient 对象池类，用于复用 LarkClient 实例，限制连接数
@@ -62,7 +49,7 @@ class LarkClientPool {
       try {
         // 初始化最小数量的客户端
         for (let i = 0; i < this.minSize; i++) {
-          const client = new Lark.Client(baseConfig);
+          const client = adapterManager.createClient();
           this.freeClients.push(client);
         }
         this.isInitialized = true;
@@ -79,7 +66,7 @@ class LarkClientPool {
 
   /**
    * 从对象池获取一个 LarkClient 实例
-   * @returns {Promise<Lark.Client>} LarkClient 实例
+   * @returns {Promise<object>} LarkClient 实例
    */
   async acquire() {
     // 确保对象池已初始化
@@ -95,7 +82,7 @@ class LarkClientPool {
 
     // 如果未达到最大连接数，创建新客户端
     if (this.busyClients.size < this.maxSize) {
-      const client = new Lark.Client(baseConfig);
+      const client = adapterManager.createClient();
       this.busyClients.add(client);
       logger.debug(`📥 创建新客户端，当前空闲: ${this.freeClients.length}, 忙碌: ${this.busyClients.size}`);
       return client;
@@ -123,7 +110,7 @@ class LarkClientPool {
 
   /**
    * 将 LarkClient 实例归还到对象池
-   * @param {Lark.Client} client - 要归还的 LarkClient 实例
+   * @param {object} client - 要归还的 LarkClient 实例
    */
   release(client) {
     if (this.busyClients.has(client)) {
@@ -158,25 +145,15 @@ const clientPool = new LarkClientPool(10, 2);
  */
 exports.createClient = function () {
   logger.warn('⚠️  createClient() 方法已过时，请使用 getClient() 或 acquireClient() 替代');
-  return new Lark.Client(baseConfig);
+  return adapterManager.createClient();
 };
 
 /**
  * 创建并初始化 WebSocket 客户端
- * @returns {Lark.WSClient} WebSocket 客户端实例
+ * @returns {object} WebSocket 客户端实例
  */
 exports.createWSClient = function () {
-  const wsClientConfig = Object.assign({}, baseConfig, {
-    loggerLevel: Lark.LoggerLevel.debug, // 提高日志级别，便于调试
-    retryConfig: {
-      maxAttempts: 10,
-      initialDelay: 1000,
-      maxDelay: 30000
-    },
-    heartbeatInterval: 30000, // 30秒心跳检测
-    autoReconnect: true // 启用自动重连
-  });
-  return new Lark.WSClient(wsClientConfig);
+  return adapterManager.createWSClient();
 };
 
 /**
@@ -187,12 +164,12 @@ exports.validateConfig = function () {
   let isValid = true;
   
   // 验证飞书应用配置
-  if (!baseConfig.appId) {
+  if (!config.feishu.appId) {
     console.error('错误: 请配置飞书 appId (FEISHU_APP_ID 环境变量或 config.js)');
     isValid = false;
   }
   
-  if (!baseConfig.appSecret) {
+  if (!config.feishu.appSecret) {
     console.error('错误: 请配置飞书 appSecret (FEISHU_APP_SECRET 环境变量或 config.js)');
     isValid = false;
   }
@@ -247,18 +224,18 @@ let clientInstance = null;
 
 /**
  * 获取单例 Lark 客户端实例（兼容旧代码）
- * @returns {Lark.Client} Lark 客户端实例
+ * @returns {object} Lark 客户端实例
  */
 exports.getClient = function () {
   if (!clientInstance) {
-    clientInstance = new Lark.Client(baseConfig);
+    clientInstance = adapterManager.createClient();
   }
   return clientInstance;
 };
 
 /**
  * 从对象池获取一个 LarkClient 实例
- * @returns {Promise<Lark.Client>} LarkClient 实例
+ * @returns {Promise<object>} LarkClient 实例
  */
 exports.acquireClient = async function () {
   return await clientPool.acquire();
@@ -266,7 +243,7 @@ exports.acquireClient = async function () {
 
 /**
  * 将 LarkClient 实例归还到对象池
- * @param {Lark.Client} client - 要归还的 LarkClient 实例
+ * @param {object} client - 要归还的 LarkClient 实例
  */
 exports.releaseClient = function (client) {
   clientPool.release(client);
@@ -279,6 +256,3 @@ exports.releaseClient = function (client) {
 exports.getClientPoolStatus = function () {
   return clientPool.getStatus();
 };
-
-// 导出基础配置，供其他模块使用
-exports.baseConfig = baseConfig;

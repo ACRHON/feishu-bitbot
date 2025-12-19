@@ -5,6 +5,242 @@ const { logger } = require('./utils');
 const Mustache = require('mustache');
 
 /**
+ * 卡片部件Flyweight池，用于复用按钮、学生行等重复组件
+ */
+const cardComponents = {
+  // 按钮部件模板
+  buttons: {
+    signIn: {
+      tag: "button",
+      text: {
+        tag: "plain_text",
+        content: "签到"
+      },
+      type: "primary",
+      width: "default",
+      size: "small",
+      margin: "4px 0px 4px 0px",
+      disabled: false
+    },
+    leave: {
+      tag: "button",
+      text: {
+        tag: "plain_text",
+        content: "请假"
+      },
+      type: "danger",
+      width: "default",
+      size: "small",
+      margin: "4px 0px 4px 0px",
+      disabled: false
+    },
+    makeup: {
+      tag: "button",
+      text: {
+        tag: "plain_text",
+        content: "补签"
+      },
+      type: "primary",
+      width: "default",
+      size: "small",
+      margin: "0px 0px 8px 0px",
+      disabled: false
+    },
+    signInAll: {
+      tag: "button",
+      text: {
+        tag: "plain_text",
+        content: "一键签到"
+      },
+      type: "primary",
+      width: "fill",
+      size: "small",
+      margin: "4px 0px 4px 0px",
+      disabled: false
+    }
+  },
+  
+  // 学生行部件模板
+  studentRow: {
+    tag: "column_set",
+    flex_mode: "flow",
+    horizontal_spacing: "8px",
+    horizontal_align: "left",
+    columns: [
+      {
+        tag: "column",
+        width: "weighted",
+        elements: [
+          {
+            tag: "div",
+            text: {
+              tag: "plain_text",
+              content: "",
+              text_size: "normal",
+              text_align: "center",
+              text_color: "default"
+            },
+            icon: {
+              tag: "standard_icon",
+              token: "todo_colorful",
+              color: "grey"
+            },
+            margin: "0px 0px 0px 0px"
+          }
+        ],
+        vertical_spacing: "8px",
+        horizontal_align: "left",
+        vertical_align: "top",
+        weight: 2
+      },
+      {
+        tag: "column",
+        width: "weighted",
+        elements: [],
+        vertical_spacing: "8px",
+        horizontal_align: "left",
+        vertical_align: "top",
+        weight: 1
+      },
+      {
+        tag: "column",
+        width: "weighted",
+        elements: [],
+        vertical_spacing: "8px",
+        horizontal_align: "left",
+        vertical_align: "top",
+        weight: 1
+      }
+    ],
+    margin: "0px 0px 0px 0px"
+  }
+};
+
+/**
+ * 卡片部件工厂，实现Flyweight模式
+ */
+class CardComponentFactory {
+  constructor() {
+    this.components = cardComponents;
+    this.instances = new Map(); // 缓存已创建的组件实例
+  }
+  
+  /**
+   * 获取按钮部件
+   * @param {string} type - 按钮类型
+   * @param {object} overrides - 覆盖属性
+   * @returns {object} 按钮部件实例
+   */
+  getButton(type, overrides = {}) {
+    const key = `button_${type}_${JSON.stringify(overrides)}`;
+    
+    if (this.instances.has(key)) {
+      return this.instances.get(key);
+    }
+    
+    const buttonTemplate = this.components.buttons[type] || this.components.buttons.signIn;
+    const button = { ...buttonTemplate, ...overrides };
+    
+    this.instances.set(key, button);
+    return button;
+  }
+  
+  /**
+   * 获取学生行部件
+   * @param {object} student - 学生信息
+   * @param {string} recordId - 记录ID
+   * @param {string} campusName - 校区名称
+   * @param {string} className - 课程名称
+   * @param {string} teacher - 老师名称
+   * @returns {object} 学生行部件实例
+   */
+  getStudentRow(student, recordId, campusName, className, teacher) {
+    const studentKey = `student_row_${student.id || student.name}`;
+    
+    if (this.instances.has(studentKey)) {
+      return this.instances.get(studentKey);
+    }
+    
+    // 生成按钮ID，确保长度不超过20个字符
+    const shortStudentId = student.id.substring(0, 12);
+    const signInElementId = `${shortStudentId}_sign`;
+    const leaveElementId = `${shortStudentId}_leave`;
+    
+    // 获取学生行模板
+    const studentRowTemplate = { ...this.components.studentRow };
+    
+    // 设置学生名称
+    studentRowTemplate.columns[0].elements[0].text.content = student.name.trim();
+    
+    // 添加签到按钮
+    const signInButton = this.getButton('signIn', {
+      element_id: signInElementId,
+      behaviors: [{
+        type: "callback",
+        value: {
+          action: "sign_in",
+          student_id: String(student.id),
+          student_name: student.name.trim(),
+          record_id: String(recordId),
+          campus_name: campusName,
+          course_name: className,
+          class_name: courseName,
+          teacher: teacher,
+          sign_in_id: signInElementId,
+          leave_id: leaveElementId
+        }
+      }]
+    });
+    studentRowTemplate.columns[1].elements.push(signInButton);
+    
+    // 添加请假按钮
+    const leaveButton = this.getButton('leave', {
+      element_id: leaveElementId,
+      behaviors: [{
+        type: "callback",
+        value: {
+          action: "leave",
+          student_id: String(student.id),
+          student_name: student.name.trim(),
+          record_id: String(recordId),
+          campus_name: campusName,
+          course_name: className,
+          class_name: courseName,
+          teacher: teacher,
+          sign_in_id: signInElementId,
+          leave_id: leaveElementId
+        }
+      }]
+    });
+    studentRowTemplate.columns[2].elements.push(leaveButton);
+    
+    this.instances.set(studentKey, studentRowTemplate);
+    return studentRowTemplate;
+  }
+  
+  /**
+   * 清空组件实例缓存
+   */
+  clearCache() {
+    this.instances.clear();
+  }
+  
+  /**
+   * 获取缓存统计信息
+   * @returns {object} 缓存统计信息
+   */
+  getStats() {
+    return {
+      buttonTemplates: Object.keys(this.components.buttons).length,
+      cachedInstances: this.instances.size
+    };
+  }
+}
+
+// 创建组件工厂单例
+const cardComponentFactory = new CardComponentFactory();
+
+/**
  * 卡片模板缓存，实现Flyweight模式
  */
 const cardTemplates = {
@@ -488,130 +724,16 @@ exports.processStudents = function (studentsField) {
  */
 exports.createStudentRow = function (student, recordId, campusName, className, teacher) {
   if (student.name.trim()) {
-    // 生成按钮ID，确保长度不超过20个字符
-    // 截取学生id的前12个字符，加上按钮标识后总长度不超过20
-    const shortStudentId = student.id.substring(0, 12);
-    const signInElementId = `${shortStudentId}_sign`;
-    const leaveElementId = `${shortStudentId}_leave`;
-    
-    return {
-      "tag": "column_set",
-      "flex_mode": "flow",
-      "horizontal_spacing": "8px",
-      "horizontal_align": "left",
-      "columns": [
-          {
-              "tag": "column",
-              "width": "weighted",
-              "elements": [
-                  {
-                      "tag": "div",
-                      "text": {
-                          "tag": "plain_text",
-                          "content": student.name.trim(),
-                          "text_size": "normal",
-                          "text_align": "center",
-                          "text_color": "default"
-                      },
-                      "icon": {
-                          "tag": "standard_icon",
-                          "token": "todo_colorful",
-                          "color": "grey"
-                      },
-                      "margin": "0px 0px 0px 0px"
-                  }
-              ],
-              "vertical_spacing": "8px",
-              "horizontal_align": "left",
-              "vertical_align": "top",
-              "weight": 2
-          },
-          {
-              "tag": "column",
-              "width": "weighted",
-              "elements": [
-                  {
-                      "tag": "button",
-                      "element_id": signInElementId,
-                      "text": {
-                          "tag": "plain_text",
-                          "content": "签到"
-                      },
-                      "type": "primary",
-                      "width": "default",
-                      "size": "small",
-                      "margin": "4px 0px 4px 0px",
-                      "disabled": false,
-                    "behaviors": [
-                      {
-                        "type": "callback",
-                        "value": {
-                          "action": "sign_in",
-                          "student_id": String(student.id),
-                          "student_name": student.name.trim(),
-                          "record_id": String(recordId),
-                          "campus_name": campusName,
-                          "course_name": className,
-                          "class_name": courseName,
-                          "teacher": teacher,
-                          "sign_in_id": signInElementId,
-                          "leave_id": leaveElementId
-                        }
-                      }
-                    ]
-                  }
-              ],
-              "vertical_spacing": "8px",
-              "horizontal_align": "left",
-              "vertical_align": "top",
-              "weight": 1
-          },
-          {
-              "tag": "column",
-              "width": "weighted",
-              "elements": [
-                  {
-                      "tag": "button",
-                      "element_id": leaveElementId,
-                      "text": {
-                          "tag": "plain_text",
-                          "content": "请假"
-                      },
-                      "type": "danger",
-                      "width": "default",
-                      "size": "small",
-                      "margin": "4px 0px 4px 0px",
-                      "disabled": false,
-                    "behaviors": [
-                        {
-                          "type": "callback",
-                          "value": {
-                            "action": "leave",
-                            "student_id": String(student.id),
-                            "student_name": student.name.trim(),
-                            "record_id": String(recordId),
-                            "campus_name": campusName,
-                            "course_name": className,
-                            "class_name": courseName,
-                            "teacher": teacher,
-                            "sign_in_id": signInElementId,
-                            "leave_id": leaveElementId
-                          }
-                        }
-                      ]
-                  }
-              ],
-              "vertical_spacing": "8px",
-              "horizontal_align": "left",
-              "vertical_align": "top",
-              "weight": 1
-          }
-      ],
-      "margin": "0px 0px 0px 0px"
-    };
+    // 使用Flyweight工厂获取学生行部件
+    return cardComponentFactory.getStudentRow(student, recordId, campusName, className, teacher);
   }
   return null;
 };
+
+/**
+ * 导出卡片组件工厂，方便其他模块使用
+ */
+exports.cardComponentFactory = cardComponentFactory;
 
 /**
  * 根据课程名称设置卡片颜色

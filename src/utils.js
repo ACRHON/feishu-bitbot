@@ -6,50 +6,256 @@ const LOG_LEVELS = {
   ERROR: 3
 };
 
-// 当前日志级别，可根据需要调整
-const LOG_LEVEL = LOG_LEVELS.INFO;
+// 日志级别名称映射
+const LOG_LEVEL_NAMES = {
+  0: 'DEBUG',
+  1: 'INFO',
+  2: 'WARN',
+  3: 'ERROR'
+};
 
 /**
- * 日志记录函数
- * @param {number} level - 日志级别
- * @param {string} message - 日志消息
- * @param {...any} args - 额外参数
+ * 统一日志管理器
  */
-function log(level, message, ...args) {
-  if (level < LOG_LEVEL) {
-    return;
+class Logger {
+  constructor() {
+    // 当前日志级别，可动态调整
+    this.logLevel = LOG_LEVELS.INFO;
+    // 是否输出到控制台（可配置为文件或其他输出）
+    this.outputToConsole = true;
+    // 日志格式配置
+    this.format = 'json'; // json 或 simple
+    // 日志输出流
+    this.outputStreams = [];
+    // 全局上下文
+    this.globalContext = {};
   }
-  
-  const timestamp = new Date().toLocaleString();
-  let levelLabel;
-  
-  switch (level) {
-    case LOG_LEVELS.DEBUG:
-      levelLabel = 'DEBUG';
-      break;
-    case LOG_LEVELS.INFO:
-      levelLabel = 'INFO';
-      break;
-    case LOG_LEVELS.WARN:
-      levelLabel = 'WARN';
-      break;
-    case LOG_LEVELS.ERROR:
-      levelLabel = 'ERROR';
-      break;
-    default:
-      levelLabel = 'UNKNOWN';
+
+  /**
+   * 设置日志级别
+   * @param {string|number} level - 日志级别名称或数值
+   */
+  setLevel(level) {
+    if (typeof level === 'string') {
+      const levelName = level.toUpperCase();
+      if (LOG_LEVELS[levelName] !== undefined) {
+        this.logLevel = LOG_LEVELS[levelName];
+      } else {
+        throw new Error(`无效的日志级别: ${level}`);
+      }
+    } else if (typeof level === 'number' && Object.values(LOG_LEVELS).includes(level)) {
+      this.logLevel = level;
+    } else {
+      throw new Error(`无效的日志级别: ${level}`);
+    }
   }
-  
-  console.log(`[${timestamp}] [${levelLabel}] ${message}`, ...args);
+
+  /**
+   * 获取当前日志级别
+   * @returns {string} 当前日志级别名称
+   */
+  getLevel() {
+    return LOG_LEVEL_NAMES[this.logLevel];
+  }
+
+  /**
+   * 设置日志格式
+   * @param {string} format - 日志格式 (json 或 simple)
+   */
+  setFormat(format) {
+    if (format === 'json' || format === 'simple') {
+      this.format = format;
+    } else {
+      throw new Error(`无效的日志格式: ${format}`);
+    }
+  }
+
+  /**
+   * 记录日志
+   * @param {number} level - 日志级别
+   * @param {string} message - 日志消息
+   * @param {object} [metadata] - 元数据
+   */
+  log(level, message, metadata = {}) {
+    if (level < this.logLevel) {
+      return;
+    }
+
+    const logEntry = this.buildLogEntry(level, message, metadata);
+    this.writeLog(logEntry);
+  }
+
+  /**
+   * 构建日志条目
+   * @param {number} level - 日志级别
+   * @param {string} message - 日志消息
+   * @param {object} metadata - 元数据
+   * @returns {object} 日志条目
+   */
+  buildLogEntry(level, message, metadata) {
+    const timestamp = new Date().toISOString();
+    const levelName = LOG_LEVEL_NAMES[level];
+
+    return {
+      timestamp,
+      level: levelName,
+      message,
+      ...this.globalContext,
+      ...metadata
+    };
+  }
+
+  /**
+   * 写入日志
+   * @param {object} logEntry - 日志条目
+   */
+  writeLog(logEntry) {
+    let logString;
+
+    // 格式化日志
+    if (this.format === 'json') {
+      logString = JSON.stringify(logEntry);
+    } else {
+      logString = `[${logEntry.timestamp}] [${logEntry.level}] ${logEntry.message}${logEntry.metadata ? ` ${JSON.stringify(logEntry.metadata)}` : ''}`;
+    }
+
+    // 输出到控制台
+    if (this.outputToConsole) {
+      // 根据日志级别使用不同的控制台方法
+      switch (logEntry.level) {
+        case 'DEBUG':
+          console.debug(logString);
+          break;
+        case 'INFO':
+          console.info(logString);
+          break;
+        case 'WARN':
+          console.warn(logString);
+          break;
+        case 'ERROR':
+          console.error(logString);
+          break;
+        default:
+          console.log(logString);
+      }
+    }
+
+    // 输出到其他流
+    for (const stream of this.outputStreams) {
+      stream.write(logString + '\n');
+    }
+  }
+
+  /**
+   * 添加日志输出流
+   * @param {object} stream - 可写流对象
+   */
+  addOutputStream(stream) {
+    if (stream && typeof stream.write === 'function') {
+      this.outputStreams.push(stream);
+    }
+  }
+
+  /**
+   * 移除日志输出流
+   * @param {object} stream - 可写流对象
+   */
+  removeOutputStream(stream) {
+    const index = this.outputStreams.indexOf(stream);
+    if (index > -1) {
+      this.outputStreams.splice(index, 1);
+    }
+  }
+
+  /**
+   * 设置全局上下文
+   * @param {object} context - 全局上下文对象
+   */
+  setGlobalContext(context) {
+    this.globalContext = { ...this.globalContext, ...context };
+  }
+
+  /**
+   * 获取全局上下文
+   * @returns {object} 全局上下文对象
+   */
+  getGlobalContext() {
+    return { ...this.globalContext };
+  }
+
+  /**
+   * 清除全局上下文
+   */
+  clearGlobalContext() {
+    this.globalContext = {};
+  }
+
+  /**
+   * 创建带上下文的日志记录器
+   * @param {object} context - 上下文对象
+   * @returns {object} 带上下文的日志记录器
+   */
+  withContext(context) {
+    const parentLogger = this;
+    return {
+      debug: (message, metadata = {}) => parentLogger.debug(message, { ...context, ...metadata }),
+      info: (message, metadata = {}) => parentLogger.info(message, { ...context, ...metadata }),
+      warn: (message, metadata = {}) => parentLogger.warn(message, { ...context, ...metadata }),
+      error: (message, metadata = {}) => parentLogger.error(message, { ...context, ...metadata }),
+      withContext: (newContext) => parentLogger.withContext({ ...context, ...newContext })
+    };
+  }
+
+  /**
+   * 生成唯一请求ID
+   * @returns {string} 请求ID
+   */
+  generateRequestId() {
+    return `req_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+  }
+
+  // 便捷日志方法
+  debug(message, metadata = {}) {
+    this.log(LOG_LEVELS.DEBUG, message, metadata);
+  }
+
+  info(message, metadata = {}) {
+    this.log(LOG_LEVELS.INFO, message, metadata);
+  }
+
+  warn(message, metadata = {}) {
+    this.log(LOG_LEVELS.WARN, message, metadata);
+  }
+
+  error(message, metadata = {}) {
+    this.log(LOG_LEVELS.ERROR, message, metadata);
+  }
 }
 
-// 便捷日志方法
-exports.logger = {
-  debug: (message, ...args) => log(LOG_LEVELS.DEBUG, message, ...args),
-  info: (message, ...args) => log(LOG_LEVELS.INFO, message, ...args),
-  warn: (message, ...args) => log(LOG_LEVELS.WARN, message, ...args),
-  error: (message, ...args) => log(LOG_LEVELS.ERROR, message, ...args)
-};
+// 创建logger单例
+const loggerInstance = new Logger();
+
+// 从配置加载日志级别（如果配置文件中指定了日志级别）
+const config = require('../config');
+if (config.logger?.level) {
+  try {
+    loggerInstance.setLevel(config.logger.level);
+  } catch (error) {
+    loggerInstance.error(`无效的日志级别配置: ${config.logger.level}`);
+  }
+}
+
+// 从配置加载日志格式（如果配置文件中指定了日志格式）
+if (config.logger?.format) {
+  try {
+    loggerInstance.setFormat(config.logger.format);
+  } catch (error) {
+    loggerInstance.error(`无效的日志格式配置: ${config.logger.format}`);
+  }
+}
+
+// 导出logger实例
+exports.logger = loggerInstance;
 
 /**
  * 通用字段处理函数，用于从各种类型的字段中提取文本内容
