@@ -1,3 +1,5 @@
+const chalk = require('chalk');
+
 // 日志级别配置
 const LOG_LEVELS = {
   DEBUG: 0,
@@ -12,6 +14,14 @@ const LOG_LEVEL_NAMES = {
   1: 'INFO',
   2: 'WARN',
   3: 'ERROR'
+};
+
+// 日志级别颜色映射
+const LEVEL_COLOR = {
+  DEBUG: chalk.gray,
+  INFO: chalk.green,
+  WARN: chalk.yellow,
+  ERROR: chalk.red
 };
 
 /**
@@ -112,32 +122,56 @@ class Logger {
   writeLog(logEntry) {
     let logString;
 
-    // 格式化日志
-    if (this.format === 'json') {
-      logString = JSON.stringify(logEntry);
-    } else {
-      logString = `[${logEntry.timestamp}] [${logEntry.level}] ${logEntry.message}${logEntry.metadata ? ` ${JSON.stringify(logEntry.metadata)}` : ''}`;
+    // 极简日志格式：[时间] 级别 关键词 数据
+    const time = new Date(logEntry.timestamp).toLocaleTimeString('zh-CN', { hour12: false });
+    const level = logEntry.level;
+    const message = logEntry.message;
+    
+    // 处理消息，提取关键词
+    let keywords = message;
+    let data = {};
+    
+    // 解析常见日志格式，提取关键词
+    if (message.includes('事件流水线执行完成')) {
+      const duration = message.match(/耗时: (\d+)ms/)?.[1] || 0;
+      keywords = `流水线完成 ${duration}ms`;
+      data = { event: logEntry.metadata?.eventType || '' };
+    } else if (message.includes('开始执行事件流水线')) {
+      const eventType = message.match(/流水线: (.+)/)?.[1] || '';
+      keywords = `事件流水线 ${eventType}`;
+    } else if (message.includes('任务执行完成')) {
+      const jobId = logEntry.metadata?.jobId || '';
+      keywords = `任务完成 ${jobId}`;
+    } else if (message.includes('接收到卡片事件')) {
+      const eventType = message.match(/卡片事件: (.+)/)?.[1] || '';
+      keywords = `卡片事件 ${eventType}`;
+    } else if (message.includes('接收到消息事件')) {
+      const eventType = message.match(/消息事件: (.+)/)?.[1] || '';
+      keywords = `消息事件 ${eventType}`;
     }
+    
+    // 添加剩余元数据
+    if (logEntry.metadata) {
+      data = { ...data, ...logEntry.metadata };
+    }
+    
+    // 移除重复的message字段
+    if (data.message) delete data.message;
+    if (data.timestamp) delete data.timestamp;
+    if (data.level) delete data.level;
+    
+    // 生成日志字符串
+    const color = LEVEL_COLOR[level] || chalk.white;
+    const timeStr = chalk.dim(`[${time}]`);
+    const levelStr = color(`${level.padEnd(5)}`);
+    const keywordsStr = chalk.white(keywords);
+    const dataStr = Object.keys(data).length > 0 ? chalk.dim(` ${JSON.stringify(data)}`) : '';
+    
+    logString = `${timeStr} ${levelStr} ${keywordsStr}${dataStr}`;
 
     // 输出到控制台
     if (this.outputToConsole) {
-      // 根据日志级别使用不同的控制台方法
-      switch (logEntry.level) {
-        case 'DEBUG':
-          console.debug(logString);
-          break;
-        case 'INFO':
-          console.info(logString);
-          break;
-        case 'WARN':
-          console.warn(logString);
-          break;
-        case 'ERROR':
-          console.error(logString);
-          break;
-        default:
-          console.log(logString);
-      }
+      console.log(logString);
     }
 
     // 输出到其他流

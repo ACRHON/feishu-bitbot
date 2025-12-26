@@ -23,14 +23,43 @@ class LeaveStrategy {
    * @returns {Promise<void>} 执行结果
    */
   async execute(context) {
-    const { client, studentId, studentName, value, event, openMessageId, recordMessageMap, messageCardMap } = context;
+    const { client, event, openMessageId, recordMessageMap, messageCardMap } = context;
     
     try {
+      // 直接从event对象中提取value，兼容多种事件格式
+      let value = null;
+      let studentId = null;
+      let studentName = null;
+      
+      // 兼容不同的事件格式，提取value
+      if (event.event_type === 'card.action.trigger') {
+        // 长连接事件格式（新格式）
+        value = event.action.value;
+        studentId = event.action.value.student_id;
+        studentName = event.action.value.student_name;
+      } else if (event.event?.type === 'card.action.trigger') {
+        // 长连接事件格式（旧格式）
+        value = event.event.action.value;
+        studentId = event.event.action.value.student_id;
+        studentName = event.event.action.value.student_name;
+      } else if (event.action && event.context) {
+        // HTTP回调事件格式
+        value = event.action.value;
+        studentId = event.action.value.student_id;
+        studentName = event.action.value.student_name;
+      }
+      
       logger.info(`异步处理学生 ${studentId} 请假`);
       
+      // 检查value是否存在
+      if (!value) {
+        logger.error(`❌ 无法从事件中提取value，事件格式可能不兼容`);
+        return;
+      }
+      
       // 获取当前学生的签到和请假按钮ID
-      const signInId = event.action?.value?.sign_in_id || event.event?.action?.value?.sign_in_id;
-      const leaveId = event.action?.value?.leave_id || event.event?.action?.value?.leave_id || event.action?.value?.element_id;
+      const signInId = value.sign_in_id || event.action?.value?.sign_in_id || event.event?.action?.value?.sign_in_id;
+      const leaveId = value.leave_id || event.action?.value?.leave_id || event.event?.action?.value?.leave_id || event.action?.value?.element_id;
       
       logger.info(`签到按钮ID: ${signInId}, 请假按钮ID: ${leaveId}`);
       logger.info(`openMessageId: ${openMessageId}, recordId: ${value.record_id}`);

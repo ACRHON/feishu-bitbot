@@ -4,7 +4,7 @@ const {
   signCache, 
   studentCache, 
   studentNameMap, 
-  getStudentIdByName: getStudentIdFromCache, 
+  getStudentIdByName: getStudentIdFromCacheMap, 
   setStudentInfo, 
   setStudentsInfo,
   apiCache,
@@ -102,12 +102,12 @@ exports.updateBaseRecord = async function (client, tableConfig, recordId, update
       console.log(`\n🔧 开始更新记录 ${recordId}`);
       console.log(`📋 表格: ${tableConfig.name}, 要更新的字段: ${Object.keys(updateData).join(', ')}`);
       
-      // 使用SDK提供的特定方法更新记录
-      const response = await client.bitable.v1.appTableRecord.update({
-        path: {
-          app_token: tableConfig.baseId,
-          table_id: tableConfig.tableId,
-          record_id: recordId
+      // 使用client.request方法更新记录，与其他函数保持一致
+      const response = await client.request({
+        method: 'PUT',
+        url: `/open-apis/bitable/v1/apps/${tableConfig.baseId}/tables/${tableConfig.tableId}/records/${recordId}`,
+        params: {
+          user_id_type: 'open_id'
         },
         data: {
           fields: updateData
@@ -117,12 +117,12 @@ exports.updateBaseRecord = async function (client, tableConfig, recordId, update
       const endTime = Date.now();
       
       // 检查响应是否成功
-      if (response && (response.code === 0 || response.data || response)) {
+      if (response && response.code === 0) {
         console.log(`✅ 记录 ${recordId} 更新成功，耗时: ${endTime - startTime}ms`);
         return response.data || response;
       } else {
-        console.warn(`⚠️  记录 ${recordId} 更新成功，但响应数据为空，耗时: ${endTime - startTime}ms`);
-        return true;
+        console.error(`❌ 记录 ${recordId} 更新失败: ${response.msg || '未知错误'}，耗时: ${endTime - startTime}ms`);
+        return null;
       }
     }
     const endTime = Date.now();
@@ -507,7 +507,7 @@ exports.getStudentIdByName = async function (client, studentName) {
   
   try {
     // 1. 先从缓存中查找
-    const cachedStudentId = getStudentIdFromCache(trimmedName);
+    const cachedStudentId = getStudentIdFromCacheMap(trimmedName);
     if (cachedStudentId) {
       const endTime = Date.now();
       console.log(`✅ 缓存命中: ${trimmedName}，耗时: ${endTime - startTime}ms`);

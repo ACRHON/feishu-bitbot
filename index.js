@@ -10,45 +10,42 @@ if (!initProcessGuard()) {
 }
 
 // 导入模块
-const { createClient, createWSClient, validateConfig } = require('./src/lark-client');// 导入模块
+const { getClient, createWSClient, validateConfig } = require('./src/lark-client');
 const { hasValidBaseConfig, getTableConfigByName } = require('./src/base-operations');
 const { checkBaseRecords, updateRecordTimer, getTimerCount } = require('./src/timer-manager');
 const { handleCardCallback, handleCardActionTrigger } = require('./src/button-handler');
 const { logger } = require('./src/utils');
-const { ioQueue, onQueueEvent } = require('./src/queue');
+const queue = require('./src/infra/queue');
 const pipelineManager = require('./src/pipeline/pipeline-manager');
 const pluginManager = require('./src/plugins/plugin-manager');
 
 // 初始化队列事件监听
 function initQueueEvents() {
   // 任务添加事件
-  onQueueEvent('add', (data) => {
-    console.log(JSON.stringify({
-      level: 'info',
-      message: '任务添加到队列',
-      data: data,
-      timestamp: new Date().toISOString()
-    }));
+  queue.on('add', (data) => {
+    logger.info('任务添加到队列', {
+      jobId: data.jobId,
+      jobName: data.jobName,
+      traceId: data.traceId
+    });
   });
   
   // 任务完成事件
-  onQueueEvent('completed', (data) => {
-    console.log(JSON.stringify({
-      level: 'info',
-      message: '任务执行完成',
-      data: data,
-      timestamp: new Date().toISOString()
-    }));
+  queue.on('completed', (data) => {
+    logger.info('任务执行完成', {
+      jobId: data.jobId,
+      traceId: data.traceId,
+      result: data.result
+    });
   });
   
   // 任务失败事件
-  onQueueEvent('error', (data) => {
-    console.log(JSON.stringify({
-      level: 'error',
-      message: '任务执行失败',
-      data: data,
-      timestamp: new Date().toISOString()
-    }));
+  queue.on('error', (data) => {
+    logger.error('任务执行失败', {
+      jobId: data.jobId,
+      traceId: data.traceId,
+      error: data.error
+    });
   });
 }
 
@@ -56,7 +53,7 @@ function initQueueEvents() {
 initQueueEvents();
 
 // 创建客户端
-const client = createClient();
+const client = getClient();
 
 // 启动 WebSocket 长连接
 async function startWebSocket() {
@@ -79,33 +76,50 @@ async function startWebSocket() {
     // 初始化事件流水线
     pipelineManager.initialize();
     
-    // 启动 WebSocket 并注册事件
-    await wsClient.start({
-      eventDispatcher: new Lark.EventDispatcher({}).register({
-        // 统一事件处理入口，使用责任链流水线
-        '*': async (eventData) => {
-          const eventType = eventData.header?.event_type || eventData.event_type || 'unknown';
-          
-          // 异步处理，放入队列
-          ioQueue.add(async () => {
-            try {
-              // 使用事件流水线处理事件
-              await pipelineManager.execute(eventType, eventData);
-            } catch (error) {
-              console.error(`❌ 事件处理失败:`, error.message);
-              console.error(error.stack);
-            }
-          });
+    // 注册所有可能的事件类型
+    const eventDispatcher = new Lark.EventDispatcher({});
+    
+    // 获取插件管理器中注册的所有事件类型
+    const registeredEvents = pluginManager.getRegisteredEvents();
+    logger.info(`📋 已注册的事件类型: ${registeredEvents.join(', ')}`);
+    
+    // 为每个已注册的事件类型创建处理器
+    for (const eventType of registeredEvents) {
+      eventDispatcher.register({ 
+        [eventType]: async (eventData) => {
+          try {
+            logger.info(`📥 接收到事件: ${eventType}`);
+            logger.debug(`📋 事件数据: ${JSON.stringify(eventData, null, 2)}`);
+            
+            // 异步处理，放入队列
+            queue.pushJob(async () => {
+              try {
+                // 使用事件流水线处理事件
+                await pipelineManager.execute(eventType, eventData);
+              } catch (error) {
+                logger.error(`❌ 事件处理失败:`, error.message);
+                logger.error(error.stack);
+              }
+            });
+          } catch (error) {
+            logger.error(`❌ 处理${eventType}事件失败: ${error.message}`);
+            logger.error(error.stack);
+          }
         }
-      })
+      });
+    }
+    
+    // 启动 WebSocket 并注册事件调度器
+    await wsClient.start({
+      eventDispatcher: eventDispatcher
     });
     
     // 启动时检查一次多维表格记录（放入队列）
-    ioQueue.add(() => checkBaseRecords(client));
+    queue.pushJob(() => checkBaseRecords(client));
     
     // 每隔一段时间检查一次多维表格记录，确保没有遗漏
     setInterval(() => {
-      ioQueue.add(() => checkBaseRecords(client));
+      queue.pushJob(() => checkBaseRecords(client));
     }, 60 * 60 * 1000); // 每60分钟检查一次
     
     console.log('✅ WebSocket 长连接已启动');

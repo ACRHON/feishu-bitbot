@@ -94,12 +94,23 @@ class EventParser extends HandlerBase {
    * @returns {object} 解析后的事件数据
    */
   parseMessageReceiveEvent(eventData) {
+    // 添加空值检查，处理不同格式的事件数据
+    let event = eventData.event;
+    if (!event) {
+      // 兼容长连接事件格式
+      event = eventData;
+    }
+    
+    // 确保event.message存在
+    const message = event.message || {};
+    const sender = event.sender || {};
+    
     return {
-      messageId: eventData.event.message.message_id,
-      chatId: eventData.event.message.chat_id,
-      senderId: eventData.event.sender.sender_id?.open_id || eventData.event.sender.sender_id?.union_id,
-      messageType: eventData.event.message.message_type,
-      content: JSON.parse(eventData.event.message.content),
+      messageId: message.message_id,
+      chatId: message.chat_id,
+      senderId: sender.sender_id?.open_id || sender.sender_id?.union_id,
+      messageType: message.message_type,
+      content: message.content ? JSON.parse(message.content) : {},
       raw: eventData
     };
   }
@@ -114,13 +125,27 @@ class EventParser extends HandlerBase {
     const fileToken = eventData.file_token || eventData.resource?.file_token;
     const tableId = eventData.table_id || eventData.resource?.table_id;
     
-    return {
+    const parsed = {
       fileToken: fileToken,
       tableId: tableId,
       recordId: eventData.event?.record?.record_id,
       fieldName: eventData.event?.field?.name,
       raw: eventData
     };
+    
+    // 兼容 2025-12 飞书新格式：记录数据在 action_list[].after_value
+    if (!parsed.recordId && Array.isArray(eventData.action_list)) {
+      const first = eventData.action_list[0];
+      parsed.recordId = first?.record_id;
+      parsed.action    = first?.action;          // record_added / record_edited
+      parsed.fields    = first?.after_value?.reduce((acc, v) => {
+        // after_value 是数组，把 field_id → 真实值
+        acc[v.field_id] = v.field_value;
+        return acc;
+      }, {});
+    }
+    
+    return parsed;
   }
 }
 

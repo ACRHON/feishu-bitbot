@@ -96,6 +96,15 @@ const endTimeWheel = new TimeWheel();   // 用于下课定时器
 // key: recordId, value: { triggerTime, type, ... }
 const timers = new Map();
 
+// 打印当前定时器状态的辅助函数（简化版）
+const printTimerStatus = () => {
+  const totalCount = exports.getTimerCount();
+  
+  console.log(`
+⏰ 当前定时器总数: ${totalCount}`);
+  console.log(`------------------------------------------`);
+};
+
 /**
  * 添加上课定时器
  * @param {object} client - Lark客户端实例
@@ -131,9 +140,6 @@ exports.addTimer = (client, tableConfig, classTime, chatId, recordId) => {
     type: 'class',
     recordId: recordId 
   });
-  
-  // 简化输出，避免过多日志
-  // console.log(`⏰ 添加上课定时器成功: 记录ID=${recordId}, 时间=${new Date(time).toLocaleString()}`);
 };
 
 /**
@@ -445,9 +451,6 @@ exports.addEndTimer = (client, recordId, endTime, chatId) => {
     type: 'end',
     recordId: recordId 
   });
-  
-  // 简化输出，避免过多日志
-  // console.log(`⏰ 添加下课定时器成功: 记录ID=${recordId}, 时间=${new Date(time).toLocaleString()}`);
 };
 
 /**
@@ -466,15 +469,15 @@ exports.clearRecordTimer = (recordId, type) => {
     timerKeys.forEach(key => {
       const timerInfo = timers.get(key);
       if (timerInfo) {
-        // 根据类型选择对应的时间轮
-        if (timerInfo.type === 'class') {
-          classTimeWheel.removeTimers(timerInfo.triggerTime);
-        } else if (timerInfo.type === 'end') {
-          endTimeWheel.removeTimers(timerInfo.triggerTime);
+          // 根据类型选择对应的时间轮
+          if (timerInfo.type === 'class') {
+            classTimeWheel.removeTimers(timerInfo.triggerTime);
+          } else if (timerInfo.type === 'end') {
+            endTimeWheel.removeTimers(timerInfo.triggerTime);
+          }
+          timers.delete(key);
+          console.log(`🗑️  清除定时器: 记录ID=${recordId}, 类型=${timerInfo.type}`);
         }
-        timers.delete(key);
-        console.log(`🗑️  清除定时器: 记录ID=${recordId}, 类型=${timerInfo.type}`);
-      }
     });
   } else {
     // 清除指定类型的定时器
@@ -507,65 +510,102 @@ exports.checkBaseRecords = async function (client) {
       return false;
     }
     
-    // 只处理有timeFieldName配置的表格（排课管理表格）
+    // 处理所有表格
     for (const baseConfig of config.bases) {
       console.log(`📋 检查表格: ${baseConfig.name}`);
-      
-      // 跳过没有timeFieldName配置的表格
-      if (!baseConfig.timeFieldName) {
-        console.log(`⚠️  表格 ${baseConfig.name} 没有配置timeFieldName，跳过`);
-        continue;
-      }
       
       // 获取所有记录
       const records = await getAllBaseRecords(client, baseConfig);
       
       console.log(`📋 获取到 ${records.length} 条记录`);
       
-      // 处理每个记录
-      for (const record of records) {
-        if (!record.fields) {
-          console.log(`⚠️  记录 ${record.record_id || '未知'} 没有fields，跳过`);
-          continue;
-        }
-        
-        const fields = record.fields;
-        const recordId = record.record_id;
-        
-        // 简化输出，避免过多日志
-        // console.log(`📝 处理记录 ${recordId}`);
-        
-        // 1. 处理上课时间
-        const timeFieldName = baseConfig.timeFieldName;
-        if (fields[timeFieldName]) {
-          const classTime = fields[timeFieldName];
-          // console.log(`   - 上课时间: ${classTime}`);
+      // 处理排课管理表格，添加定时器
+      if (baseConfig.timeFieldName) {
+        // 处理每个记录
+        for (const record of records) {
+          if (!record.fields) {
+            console.log(`⚠️  记录 ${record.record_id || '未知'} 没有fields，跳过`);
+            continue;
+          }
           
-          // 添加上课定时器
-          exports.addTimer(client, baseConfig, classTime, config.feishu.chatId, recordId);
-        } else {
-          // console.log(`   - 没有上课时间字段，跳过上课定时器`);
+          const fields = record.fields;
+          const recordId = record.record_id;
+          
+          // 1. 处理上课时间
+          const timeFieldName = baseConfig.timeFieldName;
+          if (fields[timeFieldName]) {
+            const classTime = fields[timeFieldName];
+            // 添加上课定时器
+            exports.addTimer(client, baseConfig, classTime, config.feishu.chatId, recordId);
+          }
+          
+          // 2. 处理下课时间
+          if (baseConfig.endTimeFieldName && fields[baseConfig.endTimeFieldName]) {
+            const endTime = fields[baseConfig.endTimeFieldName];
+            // 添加下课定时器
+            exports.addEndTimer(client, recordId, endTime, config.feishu.chatId);
+          }
+        }
+      } 
+      // 处理学员信息表格，加载到缓存
+      else if (baseConfig.name === '学员信息') {
+        console.log(`📦 开始加载学员信息到缓存...`);
+        
+        // 从缓存模块导入所需函数
+        const { setStudentsInfo } = require('./cache');
+        
+        // 转换记录格式
+        const studentsToCache = [];
+        for (const record of records) {
+          if (record.fields && record.record_id) {
+            // 使用配置中定义的姓名字段，默认为'姓名'
+            const studentNameField = baseConfig.studentsID || '姓名';
+            let studentName = record.fields[studentNameField];
+            
+            // 处理不同类型的姓名字段值
+            if (Array.isArray(studentName) && studentName.length > 0) {
+              if (studentName[0].type === 'text' && studentName[0].text) {
+                studentName = studentName[0].text;
+              } else if (studentName[0].text) {
+                studentName = studentName[0].text;
+              } else {
+                studentName = studentName.toString();
+              }
+            } else if (typeof studentName === 'object' && studentName !== null) {
+              if (studentName.text) {
+                studentName = studentName.text;
+              } else {
+                studentName = studentName.toString();
+              }
+            }
+            
+            studentName = String(studentName).trim();
+            
+            if (studentName) {
+              studentsToCache.push({
+                id: record.record_id,
+                name: studentName,
+                fields: record.fields
+              });
+            }
+          }
         }
         
-        // 2. 处理下课时间
-        if (baseConfig.endTimeFieldName && fields[baseConfig.endTimeFieldName]) {
-          const endTime = fields[baseConfig.endTimeFieldName];
-          // console.log(`   - 下课时间: ${endTime}`);
-          
-          // 添加下课定时器
-          exports.addEndTimer(client, recordId, endTime, config.feishu.chatId);
-        } else {
-          // console.log(`   - 没有下课时间字段，跳写下课定时器`);
+        // 加载到缓存
+        if (studentsToCache.length > 0) {
+          const cacheResult = setStudentsInfo(studentsToCache);
+          console.log(`✅ 学员信息已加载到缓存，共 ${studentsToCache.length} 名学员，缓存结果: ${cacheResult}`);
         }
+      }
+      // 其他表格，只记录日志
+      else {
+        console.log(`⚠️  表格 ${baseConfig.name} 没有配置timeFieldName，跳过定时器处理`);
       }
     }
     
     console.log(`✅ 多维表格记录检查完成`);
-    // 简化输出，避免过多日志
-    // console.log(`📋 当前定时器数量: ${exports.getTimerCount()}`);
-    // console.log(`   - 上课定时器: ${classTimeWheel.getCount()}`);
-    // console.log(`   - 下课定时器: ${endTimeWheel.getCount()}`);
-    // console.log(`📋 当前timers Map大小: ${timers.size}`);
+    // 打印当前定时器状态
+    printTimerStatus();
     return true;
   } catch (error) {
     console.error('❌ 检查多维表格记录失败:', error.message);
@@ -607,11 +647,6 @@ exports.updateRecordTimer = async function (client, recordId, tableConfig) {
     }
     
     console.log(`✅ 记录定时器更新完成`);
-    // 简化输出，避免过多日志
-    // console.log(`📋 当前定时器数量: ${exports.getTimerCount()}`);
-    // console.log(`   - 上课定时器: ${classTimeWheel.getCount()}`);
-    // console.log(`   - 下课定时器: ${endTimeWheel.getCount()}`);
-    // console.log(`📋 当前timers Map大小: ${timers.size}`);
     return true;
   } catch (error) {
     console.error('❌ 更新记录定时器失败:', error.message);

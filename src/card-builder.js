@@ -1874,6 +1874,56 @@ exports.updateCardButtons = async function (client, messageId, studentName, acti
         element_id: signInElementId,
         partial_element: signInUpdate
       });
+    } else if (action === 'sign_in_all' || action === 'one_click_sign_in') {
+      // 处理一键签到动作，更新所有学员的按钮状态
+      console.log(`📋 处理一键签到动作，更新所有学员的按钮状态`);
+      
+      // 遍历所有学员，为每个学员生成按钮更新数据
+      if (cardInfo.students && Array.isArray(cardInfo.students)) {
+        for (const student of cardInfo.students) {
+          // 生成学生的签到和请假按钮ID
+          const shortStudentId = student.id.substring(0, 12);
+          const signInBtnId = `${shortStudentId}_sign`;
+          const leaveBtnId = `${shortStudentId}_leave`;
+          
+          // 准备签到按钮更新数据
+          const studentSignInUpdate = {
+            text: {
+              tag: 'plain_text',
+              content: '✅到'
+            },
+            disabled: true,
+            type: 'default'
+          };
+          updates.push({
+            element_id: signInBtnId,
+            partial_element: studentSignInUpdate
+          });
+          
+          // 准备请假按钮更新数据
+          const studentLeaveUpdate = {
+            disabled: true
+          };
+          updates.push({
+            element_id: leaveBtnId,
+            partial_element: studentLeaveUpdate
+          });
+        }
+        
+        // 更新一键签到按钮本身
+        const signInAllBtnUpdate = {
+          text: {
+            tag: 'plain_text',
+            content: '✅已签到'
+          },
+          disabled: true,
+          type: 'default'
+        };
+        updates.push({
+          element_id: 'sign_in_all_btn',
+          partial_element: signInAllBtnUpdate
+        });
+      }
     } else {
       console.warn(`⚠️  未知的操作类型: ${action}`);
       return true;
@@ -1884,8 +1934,8 @@ exports.updateCardButtons = async function (client, messageId, studentName, acti
     const updateSuccess = await exports.batchUpdateCardElements(cardId, updates);
     
     if (updateSuccess || (signInUpdate && leaveUpdate)) {
-      // 更新成功，将学员的签到状态写入messageCardMap
-      console.log(`📋 更新学员 ${studentName} 的签到状态到messageCardMap`);
+      // 更新成功，将学员的签到状态写入messageCardMap和课程快照
+      console.log(`📋 更新学员 ${studentName} 的签到状态到messageCardMap和课程快照`);
       
       // 获取最新的卡片信息
       const latestCardInfo = exports.messageCardMap.get(actualMessageId) || exports.messageCardMap.get(messageId);
@@ -1905,6 +1955,23 @@ exports.updateCardButtons = async function (client, messageId, studentName, acti
           }
           
           console.log(`✅ 已更新学员 ${studentName} 的状态: signedIn=${latestCardInfo.students[studentIndex].signedIn}, askedLeave=${latestCardInfo.students[studentIndex].askedLeave}`);
+          
+          // 更新课程快照中的学员状态
+          const { signCache } = require('./cache');
+          const recordId = latestCardInfo.recordId;
+          if (recordId) {
+            const courseSnapshot = signCache.get(`${recordId}_snapshot`);
+            if (courseSnapshot && courseSnapshot.students) {
+              const snapshotStudentIndex = courseSnapshot.students.findIndex(s => s.id === studentId || s.name.trim() === studentName.trim());
+              if (snapshotStudentIndex !== -1) {
+                courseSnapshot.students[snapshotStudentIndex].signedIn = action === 'sign_in';
+                courseSnapshot.students[snapshotStudentIndex].askedLeave = action === 'leave' || action === 'ask_for_leave';
+                courseSnapshot.students[snapshotStudentIndex].buttonUpdated = true;
+                signCache.set(`${recordId}_snapshot`, courseSnapshot);
+                console.log(`✅ 已更新学员 ${studentName} 在课程快照中的状态`);
+              }
+            }
+          }
         }
       }
       
@@ -1928,29 +1995,46 @@ exports.updateCardButtons = async function (client, messageId, studentName, acti
       }
       
       if (signInResult && leaveResult) {
-        // 更新成功，将学员的签到状态写入messageCardMap
-        console.log(`📋 更新学员 ${studentName} 的签到状态到messageCardMap`);
-        
-        // 获取最新的卡片信息
-        const latestCardInfo = exports.messageCardMap.get(actualMessageId) || exports.messageCardMap.get(messageId);
-        if (latestCardInfo && latestCardInfo.students) {
-          // 查找对应学员，使用trim()处理姓名以避免空白字符问题
+        // 更新成功，将学员的签到状态写入messageCardMap和课程快照
+      console.log(`📋 更新学员 ${studentName} 的签到状态到messageCardMap和课程快照`);
+      
+      // 获取最新的卡片信息
+      const latestCardInfo = exports.messageCardMap.get(actualMessageId) || exports.messageCardMap.get(messageId);
+      if (latestCardInfo && latestCardInfo.students) {
+        // 查找对应学员，使用trim()处理姓名以避免空白字符问题
         const studentIndex = latestCardInfo.students.findIndex(s => s.id === studentId || s.name.trim() === studentName.trim());
-          if (studentIndex !== -1) {
-            // 更新学员的签到状态
-            latestCardInfo.students[studentIndex].signedIn = action === 'sign_in';
-            latestCardInfo.students[studentIndex].askedLeave = action === 'leave' || action === 'ask_for_leave';
-            latestCardInfo.students[studentIndex].buttonUpdated = true;
-            
-            // 重新存储到messageCardMap
-            exports.messageCardMap.set(actualMessageId, latestCardInfo);
-            if (messageId !== actualMessageId) {
-              exports.messageCardMap.set(messageId, latestCardInfo);
+        if (studentIndex !== -1) {
+          // 更新学员的签到状态
+          latestCardInfo.students[studentIndex].signedIn = action === 'sign_in';
+          latestCardInfo.students[studentIndex].askedLeave = action === 'leave' || action === 'ask_for_leave';
+          latestCardInfo.students[studentIndex].buttonUpdated = true;
+          
+          // 重新存储到messageCardMap
+          exports.messageCardMap.set(actualMessageId, latestCardInfo);
+          if (messageId !== actualMessageId) {
+            exports.messageCardMap.set(messageId, latestCardInfo);
+          }
+          
+          console.log(`✅ 已更新学员 ${studentName} 的状态: signedIn=${latestCardInfo.students[studentIndex].signedIn}, askedLeave=${latestCardInfo.students[studentIndex].askedLeave}`);
+          
+          // 更新课程快照中的学员状态
+          const { signCache } = require('./cache');
+          const recordId = latestCardInfo.recordId;
+          if (recordId) {
+            const courseSnapshot = signCache.get(`${recordId}_snapshot`);
+            if (courseSnapshot && courseSnapshot.students) {
+              const snapshotStudentIndex = courseSnapshot.students.findIndex(s => s.id === studentId || s.name.trim() === studentName.trim());
+              if (snapshotStudentIndex !== -1) {
+                courseSnapshot.students[snapshotStudentIndex].signedIn = action === 'sign_in';
+                courseSnapshot.students[snapshotStudentIndex].askedLeave = action === 'leave' || action === 'ask_for_leave';
+                courseSnapshot.students[snapshotStudentIndex].buttonUpdated = true;
+                signCache.set(`${recordId}_snapshot`, courseSnapshot);
+                console.log(`✅ 已更新学员 ${studentName} 在课程快照中的状态`);
+              }
             }
-            
-            console.log(`✅ 已更新学员 ${studentName} 的状态: signedIn=${latestCardInfo.students[studentIndex].signedIn}, askedLeave=${latestCardInfo.students[studentIndex].askedLeave}`);
           }
         }
+      }
         
         console.log(`✅ 已完成学员 ${studentName} 的按钮状态单个更新`);
         return true;

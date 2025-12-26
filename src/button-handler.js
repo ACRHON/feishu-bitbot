@@ -26,7 +26,20 @@ exports.handleCardCallback = async function (client, eventData) {
     // 解析事件数据，兼容多种事件格式
     const event = eventData;
     console.log('\n🔍 完整事件数据:');
-    console.log(JSON.stringify(event, null, 2));
+    // 使用自定义函数处理循环引用，避免JSON.stringify失败
+    const safeStringify = (obj) => {
+      const seen = new Set();
+      return JSON.stringify(obj, (key, value) => {
+        if (typeof value === 'object' && value !== null) {
+          if (seen.has(value)) {
+            return '[Circular]';
+          }
+          seen.add(value);
+        }
+        return value;
+      }, 2);
+    };
+    console.log(safeStringify(event));
     
     // 提取事件关键信息，兼容多种事件格式
     let cardId, action, studentId, openMessageId, elementId, value;

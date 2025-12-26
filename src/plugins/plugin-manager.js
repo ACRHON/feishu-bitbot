@@ -121,10 +121,10 @@ class PluginManager {
           // 注册插件
           this.plugins.set(name, plugin);
           
-          // 注册事件处理器
+          // 注册事件处理器，绑定插件实例作为this上下文
           if (events && Array.isArray(events)) {
             for (const eventType of events) {
-              this.registerEventHandler(eventType, plugin.handleEvent);
+              this.registerEventHandler(eventType, plugin.handleEvent.bind(plugin));
             }
           }
           

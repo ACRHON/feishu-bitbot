@@ -5,22 +5,38 @@ module.exports = {
   },
   // 飞书应用配置
   feishu: {
-    appId: process.env.FEISHU_APP_ID || 'cli_a9bd0030fdfb5bc4',
-    appSecret: process.env.FEISHU_APP_SECRET || 'p1PRcONGU0te59pc0Bo9ZfP7KioICVUC',
+    //测试
+    appId: process.env.FEISHU_APP_ID || 'cli_a9b0511570e1dbcb',
+    //测试 
+    appSecret: process.env.FEISHU_APP_SECRET || '3lvhv9NpsmkU80l3XybZOeQ7TmtzyOBy',
+
+    // 正式 cqng2xk82QrhRhQSXIkk3dAq7W1hj81d
+    // 测试 cqng2xk82QrhRhQSXIkk3dAq7W1hj81d
     verificationToken: process.env.FEISHU_VERIFICATION_TOKEN || 'cqng2xk82QrhRhQSXIkk3dAq7W1hj81d',
+    
+    // 正式 BHI3kULwzieYl7V4R1kHBc5ucT3pGFUt
+    // 测试 BHI3kULwzieYl7V4R1kHBc5ucT3pGFUt
     encryptKey: process.env.FEISHU_ENCRYPT_KEY || 'BHI3kULwzieYl7V4R1kHBc5ucT3pGFUt',
-    // 机器人所在群聊的 open_id 或 chat_id
-    chatId: process.env.FEISHU_CHAT_ID || 'oc_988154a5f7f52a4d78d456fcd02b3c86',
+
+    // 机器人所在群聊的 open_id 或 chat_id  
+    // 正式  oc_988154a5f7f52a4d78d456fcd02b3c86
+    // 测试  oc_d576298c2d5ec8b7b0650ceef6959e2f
+    chatId: process.env.FEISHU_CHAT_ID || 'oc_d576298c2d5ec8b7b0650ceef6959e2f',
+
   },
   // 多维表格配置列表
   bases: [
     {
       // 表格名称
       name: '排课管理',
-      // 多维表格 ID
-      baseId: 'BcBSbPuA1a8s9rsfgoTcRMRTnSe',
+      // 多维表格 ID 
+      // 正式 BcBSbPuA1a8s9rsfgoTcRMRTnSe
+      // 测试 Bkfcb8qIgal5Tfsq6Vpc0uwfnNe
+      baseId: 'Bkfcb8qIgal5Tfsq6Vpc0uwfnNe',
       // 表格 ID
-      tableId: 'tblz5qEbR9nahb9l',
+      // 正式 tblz5qEbR9nahb9l
+      // 测试 tblADLNhroEQlIZ8
+      tableId: 'tblADLNhroEQlIZ8',
       // 时间字段名
       timeFieldName: '上课时间',
       // 下课时间字段名
@@ -30,9 +46,13 @@ module.exports = {
       // 表格名称
       name: '学员信息',
       // 多维表格 ID
-      baseId: 'BcBSbPuA1a8s9rsfgoTcRMRTnSe',
+      // 正式 BcBSbPuA1a8s9rsfgoTcRMRTnSe
+      // 测试 Bkfcb8qIgal5Tfsq6Vpc0uwfnNe
+      baseId: 'Bkfcb8qIgal5Tfsq6Vpc0uwfnNe',
       // 表格 ID
-      tableId: 'tblTQkIfnp5mOOQu',
+      // 正式 tblTQkIfnp5mOOQu
+      // 测试 tblWJ8KRwaMCN29X
+      tableId: 'tblWJ8KRwaMCN29X',
       // 获取学员姓名
       studentsID: '姓名'
     },
@@ -40,17 +60,25 @@ module.exports = {
       // 表格名称
       name: '签到记录',
       // 多维表格 ID
-      baseId: 'BcBSbPuA1a8s9rsfgoTcRMRTnSe',
+      // 正式 BcBSbPuA1a8s9rsfgoTcRMRTnSe
+      // 测试 Bkfcb8qIgal5Tfsq6Vpc0uwfnNe
+      baseId: 'Bkfcb8qIgal5Tfsq6Vpc0uwfnNe',
       // 表格 ID
-      tableId: 'tblyQrFTBL9J2XvM',
+      // 正式 tblyQrFTBL9J2XvM
+      // 测试 tblcDXE3fuh25gPA
+      tableId: 'tblcDXE3fuh25gPA',
     },
     {
       // 表格名称
       name: '请假记录',
       // 多维表格 ID
-      baseId: 'BcBSbPuA1a8s9rsfgoTcRMRTnSe',
+      // 正式 BcBSbPuA1a8s9rsfgoTcRMRTnSe
+      // 测试 Bkfcb8qIgal5Tfsq6Vpc0uwfnNe
+      baseId: 'Bkfcb8qIgal5Tfsq6Vpc0uwfnNe',
       // 表格 ID
-      tableId: 'tblBB7eEDBgGbmCm',
+      // 正式 tblBB7eEDBgGbmCm
+      // 测试 tbllESiJKspL1Xvk
+      tableId: 'tbllESiJKspL1Xvk',
     }
   ],
   // 表格名称常量

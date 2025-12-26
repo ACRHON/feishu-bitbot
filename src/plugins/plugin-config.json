@@ -1,0 +1,37 @@
+{
+  "plugins": [
+    {
+      "name": "message-receive-plugin",
+      "file": "message-receive-plugin.js",
+      "enabled": true,
+      "events": [
+        "im.message.receive_v1"
+      ]
+    },
+    {
+      "name": "bitable-record-changed-plugin",
+      "file": "bitable-record-changed-plugin.js",
+      "enabled": true,
+      "events": [
+        "drive.file.bitable_record_changed_v1"
+      ]
+    },
+    {
+      "name": "bitable-field-changed-plugin",
+      "file": "bitable-field-changed-plugin.js",
+      "enabled": true,
+      "events": [
+        "drive.file.bitable_field_changed_v1"
+      ]
+    },
+    {
+      "name": "card-callback-plugin",
+      "file": "card-callback-plugin.js",
+      "enabled": true,
+      "events": [
+        "interactive.message.callback_v1",
+        "card.action.trigger"
+      ]
+    }
+  ]
+}

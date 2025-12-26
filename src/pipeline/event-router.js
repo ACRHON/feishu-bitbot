@@ -42,22 +42,20 @@ class EventRouter extends HandlerBase {
    */
   async handleWithStrategy(context) {
     try {
+      // 注意：对于card.action.trigger事件，我们不直接使用策略管理器处理
+      // 而是让它通过插件系统处理，因为card-callback-plugin.js已经正确处理了这个事件
+      // 这里主要处理其他类型的事件
+      if (context.eventType === 'card.action.trigger') {
+        // 卡片动作事件通过插件系统处理
+        return false;
+      }
+      
       // 根据事件类型获取对应的策略
       const strategy = strategyManager.getStrategy(context.eventType);
       if (strategy) {
         logger.debug(`🎯 找到事件策略: ${context.eventType} -> ${strategy.name}`);
         await strategy.execute(context);
         return true;
-      }
-      
-      // 对于卡片动作事件，根据动作类型获取策略
-      if (context.eventType === 'card.action.trigger' && context.parsedEvent?.action) {
-        const actionStrategy = strategyManager.getStrategy(context.parsedEvent.action);
-        if (actionStrategy) {
-          logger.debug(`🎯 找到卡片动作策略: ${context.parsedEvent.action} -> ${actionStrategy.name}`);
-          await actionStrategy.execute(context);
-          return true;
-        }
       }
       
       return false;
@@ -78,7 +76,11 @@ class EventRouter extends HandlerBase {
       const handlers = pluginManager.getEventHandlers(context.eventType);
       if (handlers && handlers.length > 0) {
         logger.debug(`🧩 找到 ${handlers.length} 个事件插件处理器`);
-        await pluginManager.handleEvent(context.eventType, context.parsedEvent || context.eventData);
+        
+        // 将解析后的事件数据添加到eventData中，以便插件使用
+        context.eventData.parsedEvent = context.parsedEvent;
+        
+        await pluginManager.handleEvent(context.eventType, context.eventData);
         return true;
       }
       
