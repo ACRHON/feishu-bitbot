@@ -3,6 +3,11 @@ module.exports = {
   server: {
     port: process.env.PORT || 3000
   },
+  // 日志配置
+  logger: {
+    level: 'DEBUG',
+    format: 'simple'
+  },
   // 飞书应用配置
   feishu: {
     //测试
@@ -22,10 +27,44 @@ module.exports = {
     // 正式  oc_988154a5f7f52a4d78d456fcd02b3c86
     // 测试  oc_d576298c2d5ec8b7b0650ceef6959e2f
     chatId: process.env.FEISHU_CHAT_ID || 'oc_d576298c2d5ec8b7b0650ceef6959e2f',
+    
+    // 飞书日历ID，用于创建课程日程
+    // 需要通过飞书API的"查询日历列表"接口获取，或在飞书客户端中查看日历的分享链接获取
+    // 示例：feishu.cn_xxxxxxxxxx@group.calendar.feishu.cn
+    calendarId: process.env.FEISHU_CALENDAR_ID || '',
 
   },
   // 多维表格配置列表
   bases: [
+    {
+      // 表格名称
+      name: '教师信息',
+      // 多维表格 ID
+      baseId: 'Bkfcb8qIgal5Tfsq6Vpc0uwfnNe',
+      // 表格 ID - 这里应该使用正确的教师信息表格 ID
+      // 注意：根据之前的日志，现在正在测试的是学员信息表，所以暂时使用学员信息表的tableId
+      tableId: 'tblPd3tJB0OarFZ9', // 暂时使用学员信息表的tableId进行测试
+      // 教师姓名字段名
+      teacherNameField: '姓名',
+      // 教师飞书用户ID字段名 - 从"人员"字段获取
+      teacherUserIdField: '人员',
+      // 教师身份字段名
+      teacherRoleField: '身份', // 标注教师或管理
+    },
+    {
+      // 表格名称
+      name: '学员信息',
+      // 多维表格 ID
+      // 正式 BcBSbPuA1a8s9rsfgoTcRMRTnSe
+      // 测试 Bkfcb8qIgal5Tfsq6Vpc0uwfnNe
+      baseId: 'Bkfcb8qIgal5Tfsq6Vpc0uwfnNe',
+      // 表格 ID
+      // 正式 tblTQkIfnp5mOOQu
+      // 测试 tblWJ8KRwaMCN29X
+      tableId: 'tblWJ8KRwaMCN29X',
+      // 获取学员姓名
+      studentsID: '姓名'
+    },
     {
       // 表格名称
       name: '排课管理',
@@ -41,20 +80,8 @@ module.exports = {
       timeFieldName: '上课时间',
       // 下课时间字段名
       endTimeFieldName: '下课时间',
-    },
-    {
-      // 表格名称
-      name: '学员信息',
-      // 多维表格 ID
-      // 正式 BcBSbPuA1a8s9rsfgoTcRMRTnSe
-      // 测试 Bkfcb8qIgal5Tfsq6Vpc0uwfnNe
-      baseId: 'Bkfcb8qIgal5Tfsq6Vpc0uwfnNe',
-      // 表格 ID
-      // 正式 tblTQkIfnp5mOOQu
-      // 测试 tblWJ8KRwaMCN29X
-      tableId: 'tblWJ8KRwaMCN29X',
-      // 获取学员姓名
-      studentsID: '姓名'
+      // 老师字段名
+      teacherFieldName: '上课老师',
     },
     {
       // 表格名称

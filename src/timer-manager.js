@@ -522,6 +522,7 @@ exports.checkBaseRecords = async function (client) {
       // 处理排课管理表格，添加定时器
       if (baseConfig.timeFieldName) {
         // 处理每个记录
+        const courseList = [];
         for (const record of records) {
           if (!record.fields) {
             console.log(`⚠️  记录 ${record.record_id || '未知'} 没有fields，跳过`);
@@ -545,6 +546,132 @@ exports.checkBaseRecords = async function (client) {
             // 添加下课定时器
             exports.addEndTimer(client, recordId, endTime, config.feishu.chatId);
           }
+          
+          // 3. 收集课程数据，用于创建日程
+          // 处理课程名称，支持不同格式
+          let courseName = '未知课程';
+          const nameField = fields.course_name || fields['课程名称'] || fields['名称'];
+          if (nameField) {
+            if (typeof nameField === 'string') {
+              courseName = nameField;
+            } else if (typeof nameField === 'object' && nameField !== null) {
+              // 处理对象格式，如 { text: '课程名称' } 或 [{ text: '课程名称' }]
+              if (Array.isArray(nameField) && nameField.length > 0) {
+                const firstItem = nameField[0];
+                courseName = typeof firstItem === 'string' ? firstItem : firstItem.text || firstItem.value || String(firstItem);
+              } else {
+                courseName = nameField.text || nameField.value || String(nameField);
+              }
+            }
+          }
+          
+          // 处理课程类型
+          let courseType = '未知类型';
+          const typeField = fields.course_type || fields['课程类型'];
+          if (typeField) {
+            if (typeof typeField === 'string') {
+              courseType = typeField;
+            } else if (typeof typeField === 'object' && typeField !== null) {
+              if (Array.isArray(typeField) && typeField.length > 0) {
+                const firstItem = typeField[0];
+                courseType = typeof firstItem === 'string' ? firstItem : firstItem.text || firstItem.value || String(firstItem);
+              } else {
+                courseType = typeField.text || typeField.value || String(typeField);
+              }
+            }
+          }
+          
+          // 处理开始时间
+          const startTime = fields[timeFieldName];
+          if (!startTime) {
+            console.warn(`⚠️  记录 ${recordId} 没有有效的开始时间，跳过创建日程`);
+            continue;
+          }
+          
+          // 处理结束时间
+          let endTime = fields[baseConfig.endTimeFieldName];
+          if (!endTime) {
+            // 如果没有结束时间，默认设置为开始时间后1小时
+            const startDate = new Date(startTime);
+            if (!isNaN(startDate.getTime())) {
+              endTime = new Date(startDate.getTime() + 60 * 60 * 1000);
+            } else {
+              console.warn(`⚠️  记录 ${recordId} 开始时间无效，跳过创建日程`);
+              continue;
+            }
+          }
+          
+          // 处理老师信息
+          let teacher = '';
+          if (baseConfig.teacherFieldName && fields[baseConfig.teacherFieldName]) {
+            const teacherField = fields[baseConfig.teacherFieldName];
+            if (typeof teacherField === 'string') {
+              teacher = teacherField;
+            } else if (typeof teacherField === 'object' && teacherField !== null) {
+              if (Array.isArray(teacherField) && teacherField.length > 0) {
+                const firstItem = teacherField[0];
+                teacher = typeof firstItem === 'string' ? firstItem : firstItem.text || firstItem.value || String(firstItem);
+              } else {
+                teacher = teacherField.text || teacherField.value || String(teacherField);
+              }
+            }
+          }
+          
+          // 处理校区名称，支持双向关联字段
+          let campusName = '未知校区';
+          const campusField = fields['校区名称'] || fields.campus_name || fields.campus;
+          if (campusField) {
+            if (typeof campusField === 'string') {
+              campusName = campusField;
+            } else if (typeof campusField === 'object' && campusField !== null) {
+              // 处理双向关联字段，可能是数组或对象格式
+              if (Array.isArray(campusField) && campusField.length > 0) {
+                const firstItem = campusField[0];
+                campusName = typeof firstItem === 'string' ? firstItem : firstItem.text || firstItem.value || firstItem.name || String(firstItem);
+              } else {
+                campusName = campusField.text || campusField.value || campusField.name || String(campusField);
+              }
+            }
+          }
+          
+          // 处理学员信息
+          let students = [];
+          // 尝试从多个可能的学员字段中获取学员信息
+          const studentsFields = ['上课学员', '学员', '学员姓名', '学员名称'];
+          let studentsField = null;
+          for (const field of studentsFields) {
+            if (fields[field]) {
+              studentsField = fields[field];
+              break;
+            }
+          }
+          
+          if (studentsField) {
+            // 从card-builder模块导入processStudents函数
+            const { processStudents } = require('./card-builder');
+            students = processStudents(studentsField);
+          }
+          
+          courseList.push({
+            id: recordId,
+            name: courseName,
+            courseType: courseType,
+            teacher: teacher,
+            campusName: campusName, // 添加校区名称字段
+            calendarId: config.feishu.calendarId || 'primary', // 使用配置中的日历ID或默认主日历
+            startTime: startTime,
+            endTime: endTime,
+            description: fields.description || fields['课程描述'] || '',
+            participants: [], // 可以根据实际情况从关联字段中获取参与人
+            attendees: students // 添加学员列表
+          });
+        }
+        
+        // 4. 加载课程数据到缓存并创建日程
+        if (courseList.length > 0) {
+          console.log(`📅 开始加载 ${courseList.length} 门课程数据到缓存并创建日程`);
+          const { loadCourses } = require('./cache');
+          await loadCourses(courseList);
         }
       } 
       // 处理学员信息表格，加载到缓存
@@ -595,6 +722,104 @@ exports.checkBaseRecords = async function (client) {
         if (studentsToCache.length > 0) {
           const cacheResult = setStudentsInfo(studentsToCache);
           console.log(`✅ 学员信息已加载到缓存，共 ${studentsToCache.length} 名学员，缓存结果: ${cacheResult}`);
+        }
+      }
+      // 处理教师信息表格，加载到缓存
+      else if (baseConfig.name === '教师信息') {
+        console.log(`📦 开始加载教师信息到缓存...`);
+        
+        // 从缓存模块导入所需函数
+        const { setTeachersInfo } = require('./cache');
+        
+        // 转换记录格式
+        const teachersToCache = [];
+        for (const record of records) {
+          if (record.fields && record.record_id) {
+            // 使用配置中定义的教师姓名字段
+            const teacherNameField = baseConfig.teacherNameField || '姓名';
+            const teacherIdField = baseConfig.teacherIdField || '教师ID';
+            const teacherRoleField = baseConfig.teacherRoleField || '身份';
+            // 新增：教师飞书用户ID字段 - 从"人员"字段获取
+            const teacherUserIdField = baseConfig.teacherUserIdField || '人员';
+            
+            let teacherName = record.fields[teacherNameField];
+            let teacherId = record.fields[teacherIdField];
+            // 新增：获取教师飞书用户ID
+            let teacherUserId = record.fields[teacherUserIdField];
+            let teacherRole = record.fields[teacherRoleField] || '教师';
+            
+            // 处理不同类型的字段值
+            if (typeof teacherName === 'object' && teacherName !== null) {
+              if (Array.isArray(teacherName) && teacherName.length > 0) {
+                const firstItem = teacherName[0];
+                teacherName = typeof firstItem === 'string' ? firstItem : firstItem.text || String(firstItem);
+              } else {
+                teacherName = teacherName.text || String(teacherName);
+              }
+            }
+            
+            if (typeof teacherId === 'object' && teacherId !== null) {
+              if (Array.isArray(teacherId) && teacherId.length > 0) {
+                const firstItem = teacherId[0];
+                teacherId = typeof firstItem === 'string' ? firstItem : firstItem.text || String(firstItem);
+              } else {
+                teacherId = teacherId.text || String(teacherId);
+              }
+            }
+            
+            // 新增：处理教师飞书用户ID字段 - 处理"人员"字段的特殊格式
+            if (typeof teacherUserId === 'object' && teacherUserId !== null) {
+              if (Array.isArray(teacherUserId) && teacherUserId.length > 0) {
+                const firstItem = teacherUserId[0];
+                if (typeof firstItem === 'object') {
+                  // 处理人员字段的对象格式，如 { "id": "ou_xxx", "name": "张三" }
+                  teacherUserId = firstItem.id || firstItem.userId || firstItem.open_id || String(firstItem);
+                } else {
+                  teacherUserId = typeof firstItem === 'string' ? firstItem : String(firstItem);
+                }
+              } else if (teacherUserId.id || teacherUserId.userId || teacherUserId.open_id) {
+                // 处理单个人员对象格式
+                teacherUserId = teacherUserId.id || teacherUserId.userId || teacherUserId.open_id || String(teacherUserId);
+              } else {
+                teacherUserId = teacherUserId.text || String(teacherUserId);
+              }
+            }
+            
+            // 直接从fields中获取身份字段，确保不会丢失
+            console.log(`🔍 直接从fields获取身份字段: fields['身份']=${record.fields['身份']}`);
+            // 优先使用直接从fields获取的身份字段
+            if (record.fields && record.fields['身份']) {
+              teacherRole = record.fields['身份'];
+              console.log(`✅ 优先使用直接从fields获取的身份: ${teacherRole}`);
+            } else if (typeof teacherRole === 'object' && teacherRole !== null) {
+              // 原有的对象类型处理逻辑
+              if (Array.isArray(teacherRole) && teacherRole.length > 0) {
+                const firstItem = teacherRole[0];
+                teacherRole = typeof firstItem === 'string' ? firstItem : firstItem.text || String(firstItem);
+              } else {
+                teacherRole = teacherRole.text || String(teacherRole);
+              }
+            }
+            
+            teacherName = String(teacherName).trim();
+            
+            if (teacherName) {
+              teachersToCache.push({
+                id: record.record_id,
+                name: teacherName,
+                userId: teacherUserId || '',  // 现在使用飞书用户ID
+                role: teacherRole,
+                fields: record.fields
+              });
+            }
+          }
+        }
+        
+        // 加载到缓存
+        if (teachersToCache.length > 0) {
+          console.log(`📋 准备加载到缓存的教师信息:`, teachersToCache);
+          const cacheResult = setTeachersInfo(teachersToCache);
+          console.log(`✅ 教师信息已加载到缓存，共 ${teachersToCache.length} 名教师，缓存结果: ${cacheResult}`);
         }
       }
       // 其他表格，只记录日志

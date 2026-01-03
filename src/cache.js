@@ -4,6 +4,12 @@ const config = require('../config');
 // 进程级内存缓存，用于存储已签到/请假的学员信息
 exports.signCache = new Map();   // key = `${recordId}:${studentId}`
 
+// 课程数据缓存配置
+exports.courseCache = new NodeCache({
+  stdTTL: 86400, // 课程数据缓存24小时（周单位数据有效期内）
+  checkperiod: 3600
+});
+
 // 存储正在进行中的API请求，用于合并相同请求
 const pendingRequests = new Map();
 
@@ -26,6 +32,26 @@ exports.studentCache = new NodeCache(studentCacheConfig);
 
 // 学员姓名到ID的映射，实现O(1)查询
 exports.studentNameMap = new Map();
+
+// 教师信息缓存配置
+const teacherCacheConfig = {
+  stdTTL: config.cache?.teacherCache?.ttl || 3600, // 默认过期时间1小时
+  checkperiod: 600, // 每10分钟检查一次过期项
+  maxKeys: config.cache?.teacherCache?.maxKeys || 1000, // 最大缓存1000个教师信息
+  useClones: false // 不使用克隆，提高性能
+};
+
+// 教师信息LRU缓存
+exports.teacherCache = new NodeCache(teacherCacheConfig);
+
+// 教师姓名到ID的映射，实现O(1)查询
+exports.teacherNameMap = new Map();
+
+// 教师姓名到用户ID的映射
+exports.teacherNameToUserIdMap = new Map();
+
+// 教师姓名到身份的映射
+exports.teacherNameToRoleMap = new Map();
 
 // API结果缓存配置
 const apiCacheConfig = {
@@ -109,6 +135,28 @@ exports.setStudentInfo = function (studentId, studentInfo) {
 };
 
 /**
+ * 设置教师信息
+ * @param {string} teacherId - 教师ID
+ * @param {object} teacherInfo - 教师信息对象
+ * @returns {boolean} 是否设置成功
+ */
+exports.setTeacherInfo = function (teacherId, teacherInfo) {
+  // 设置教师信息到LRU缓存
+  const cacheResult = exports.teacherCache.set(teacherId, teacherInfo);
+  
+  // 更新姓名到ID的映射
+  if (teacherInfo.name) {
+    exports.teacherNameMap.set(teacherInfo.name.trim(), teacherId);
+    // 更新教师姓名到用户ID的映射
+    if (teacherInfo.userId) {
+      exports.teacherNameToUserIdMap.set(teacherInfo.name.trim(), teacherInfo.userId);
+    }
+  }
+  
+  return cacheResult;
+};
+
+/**
  * 删除学员信息
  * @param {string} studentId - 学员ID
  * @returns {number} 删除的数量
@@ -149,6 +197,153 @@ exports.setStudentsInfo = function (students) {
   }
   
   return allSuccess;
+};
+
+/**
+ * 批量设置教师信息
+ * @param {Array<object>} teachers - 教师信息数组
+ * @returns {boolean} 是否全部设置成功
+ */
+exports.setTeachersInfo = function (teachers) {
+  console.log(`🔍 setTeachersInfo - 开始处理 ${teachers.length} 名教师信息`);
+  const cacheData = {};
+  let allSuccess = true;
+  
+  teachers.forEach(teacher => {
+    console.log(`🔍 setTeachersInfo - 处理教师: id=${teacher.id}, name=${teacher.name}, userId=${teacher.userId}, role=${teacher.role}`);
+    if (teacher.id && teacher.name) {
+      cacheData[teacher.id] = teacher;
+      exports.teacherNameMap.set(teacher.name.trim(), teacher.id);
+      if (teacher.userId) {
+        exports.teacherNameToUserIdMap.set(teacher.name.trim(), teacher.userId);
+        console.log(`✅ setTeachersInfo - 教师 ${teacher.name} 映射关系已设置: userId=${teacher.userId}`);
+      }
+      
+      // 将role字段存储到teacherNameToRoleMap中
+      if (teacher.role) {
+        exports.teacherNameToRoleMap.set(teacher.name.trim(), teacher.role);
+        console.log(`✅ setTeachersInfo - 教师 ${teacher.name} 身份映射已设置: role=${teacher.role}`);
+      }
+      
+      console.log(`✅ setTeachersInfo - 教师 ${teacher.name} 已添加到 cacheData`);
+    } else {
+      console.error(`❌ setTeachersInfo - 教师信息不完整: id=${teacher.id}, name=${teacher.name}`);
+      allSuccess = false;
+    }
+  });
+  
+  console.log(`🔍 setTeachersInfo - cacheData内容:`, cacheData);
+  console.log(`🔍 setTeachersInfo - cacheData长度: ${Object.keys(cacheData).length}`);
+  
+  if (Object.keys(cacheData).length > 0) {
+    console.log(`📋 setTeachersInfo - 开始调用 teacherCache.mset 保存 ${Object.keys(cacheData).length} 名教师信息`);
+    const cacheResult = exports.teacherCache.mset(cacheData);
+    console.log(`📋 setTeachersInfo - teacherCache.mset 结果: ${cacheResult}`);
+    
+    // 验证保存结果
+    const stats = exports.teacherCache.getStats();
+    console.log(`📋 setTeachersInfo - 保存后 teacherCache 统计信息:`, stats);
+    
+    // 尝试获取第一个教师信息，验证保存是否成功
+    const firstKey = Object.keys(cacheData)[0];
+    if (firstKey) {
+      const savedTeacher = exports.teacherCache.get(firstKey);
+      console.log(`📋 setTeachersInfo - 验证保存结果 - 尝试获取教师 ${firstKey}:`, savedTeacher);
+    }
+    
+    allSuccess = allSuccess && cacheResult;
+  }
+  
+  console.log(`✅ setTeachersInfo - 完成，结果: ${allSuccess}`);
+  return allSuccess;
+};
+
+/**
+ * 根据教师ID获取教师信息
+ * @param {string} teacherId - 教师ID
+ * @returns {object|null} 教师信息对象
+ */
+exports.getTeacherById = function (teacherId) {
+  return exports.teacherCache.get(teacherId) || null;
+};
+
+/**
+ * 根据教师姓名获取教师ID
+ * @param {string} teacherName - 教师姓名
+ * @returns {string|null} 教师ID
+ */
+exports.getTeacherIdByName = function (teacherName) {
+  return exports.teacherNameMap.get(teacherName.trim()) || null;
+};
+
+/**
+ * 根据教师姓名获取教师用户ID
+ * @param {string} teacherName - 教师姓名
+ * @returns {string|null} 教师用户ID
+ */
+exports.getTeacherUserIdByName = function (teacherName) {
+  return exports.teacherNameToUserIdMap.get(teacherName.trim()) || null;
+};
+
+/**
+ * 获取所有教师信息
+ * @returns {Array} 所有教师信息数组
+ */
+exports.getAllTeachersInfo = function () {
+  console.log(`🔍 getAllTeachersInfo - 开始获取教师信息`);
+  const teachers = [];
+  
+  // 打印所有map的大小
+  console.log(`🔍 getAllTeachersInfo - teacherNameMap.size: ${exports.teacherNameMap.size}`);
+  console.log(`🔍 getAllTeachersInfo - teacherNameToUserIdMap.size: ${exports.teacherNameToUserIdMap.size}`);
+  console.log(`🔍 getAllTeachersInfo - teacherNameToRoleMap.size: ${exports.teacherNameToRoleMap.size}`);
+  
+  // 遍历teacherNameMap，获取所有教师
+  for (const [teacherName, teacherId] of exports.teacherNameMap.entries()) {
+    console.log(`🔍 getAllTeachersInfo - 处理教师: 姓名=${teacherName}, ID=${teacherId}`);
+    
+    // 优先从teacherCache中获取完整教师信息
+    let teacher = exports.teacherCache.get(teacherId);
+    
+    if (!teacher) {
+      // 从各个map中获取教师信息
+      const userId = exports.teacherNameToUserIdMap.get(teacherName);
+      const role = exports.teacherNameToRoleMap.get(teacherName) || '教师';
+      
+      console.log(`🔍 getAllTeachersInfo - 从map获取教师信息: userId=${userId}, role=${role}`);
+      
+      // 构建完整的教师信息对象
+      teacher = {
+        id: teacherId,
+        name: teacherName,
+        userId: userId || '',
+        role: role
+      };
+      
+      // 将教师信息保存到teacherCache中，以便下次使用
+      exports.teacherCache.set(teacherId, teacher);
+      
+      console.log(`✅ getAllTeachersInfo - 教师 ${teacherName} 信息已构建:`, teacher);
+    } else {
+      // 如果从缓存中获取到教师信息，确保userId不为undefined
+      if (teacher.userId === undefined) {
+        const userId = exports.teacherNameToUserIdMap.get(teacherName);
+        teacher.userId = userId || '';
+        // 更新缓存中的教师信息
+        exports.teacherCache.set(teacherId, teacher);
+        console.log(`✅ getAllTeachersInfo - 教师 ${teacherName} userId已更新: userId=${teacher.userId}`);
+      }
+      console.log(`✅ getAllTeachersInfo - 从缓存中获取教师 ${teacherName} 信息:`, teacher);
+    }
+    
+    teachers.push(teacher);
+  }
+  
+  // 去重，确保每个教师只出现一次
+  const uniqueTeachers = [...new Map(teachers.map(teacher => [teacher.id, teacher])).values()];
+  console.log(`✅ getAllTeachersInfo - 返回 ${uniqueTeachers.length} 名教师信息`);
+  
+  return uniqueTeachers;
 };
 
 /**
@@ -296,12 +491,31 @@ exports.batchExecuteApiRequests = async function (apiFn, requests) {
 };
 
 /**
+ * 批量加载课程数据并创建日程
+ * @param {Array<object>} courseList - 课程列表
+ */
+exports.loadCourses = async function(courseList) {
+  // 存储课程到缓存
+  courseList.forEach(course => {
+    exports.courseCache.set(course.id, course);
+  });
+  
+  // 批量创建日程（调用飞书API）
+  const { createWeeklyCourseReminders } = require('./services/calendar-service');
+  await createWeeklyCourseReminders(courseList);
+};
+
+/**
  * 清空所有缓存
  */
 exports.clearAllCaches = function () {
   exports.signCache.clear();
   exports.studentCache.flushAll();
   exports.studentNameMap.clear();
+  exports.teacherCache.flushAll();
+  exports.teacherNameMap.clear();
+  exports.teacherNameToUserIdMap.clear();
   exports.apiCache.flushAll();
+  exports.courseCache.flushAll();
   pendingRequests.clear();
 };

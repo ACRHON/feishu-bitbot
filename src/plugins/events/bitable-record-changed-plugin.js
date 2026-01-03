@@ -614,6 +614,27 @@ module.exports = {
       await updateRecordTimer(clientInstance, recordId, tableConfig);
       logger.info(`✅ 记录定时器更新成功: ${recordId}`);
       
+      // 获取更新后的课程信息
+      const { getStudentById } = require('../../base-operations');
+      const { courseCache } = require('../../cache');
+      const { updateCourseReminder } = require('../../services/calendar-service');
+      
+      // 从缓存获取更新后的课程信息
+      let course = courseCache.get(recordId);
+      if (!course) {
+        // 缓存未命中时，重新拉取单条课程数据
+        logger.info(`📋 缓存未命中课程数据，重新拉取: ${recordId}`);
+        // 这里可以根据实际情况添加拉取单条课程数据的逻辑
+        // 示例：course = await getCourseById(recordId);
+      }
+      
+      // 如果获取到课程信息，更新日程
+      if (course) {
+        logger.info(`🔄 正在更新课程日程: ${course.name}`);
+        await updateCourseReminder(course);
+        logger.info(`✅ 课程 ${recordId} 日程更新成功`);
+      }
+      
       logger.info(`✅ 排课记录变更事件处理完成`);
       
     } catch (error) {

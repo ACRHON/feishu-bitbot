@@ -5,7 +5,7 @@ const EventEmitter = require('events');
 const queue = new PQueue({
   concurrency: 5, // 并发数，根据实际情况调整
   timeout: 30000, // 任务超时时间，30秒
-  throwOnTimeout: true, // 超时抛出异常
+  throwOnTimeout: false, // 超时不抛出异常，只触发timeout事件
   autoStart: true // 自动开始处理任务
 });
 
@@ -31,6 +31,18 @@ queue.on('error', (error, options) => {
     jobId: Math.random().toString(36).substr(2, 9), // 生成随机jobId
     error: error.message,
     stack: error.stack,
+    timestamp: new Date().toISOString()
+  });
+});
+
+// 添加任务超时事件监听
+queue.on('timeout', (options) => {
+  const traceId = options?.traceId || 'unknown';
+  queueEvents.emit('error', {
+    traceId,
+    jobId: Math.random().toString(36).substr(2, 9), // 生成随机jobId
+    error: 'Task timed out after 30000 milliseconds',
+    stack: 'TimeoutError: Task timed out after 30000 milliseconds',
     timestamp: new Date().toISOString()
   });
 });
